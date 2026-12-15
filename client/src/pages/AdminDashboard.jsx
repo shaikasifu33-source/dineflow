@@ -1,0 +1,1200 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  ResponsiveContainer,
+} from 'recharts';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  ChefHat,
+  Download,
+  Edit3,
+  FolderKanban,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  Plus,
+  Printer,
+  QrCode,
+  RefreshCw,
+  Trash2,
+  Upload,
+  Users,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import api from '../services/api';
+import socket from '../utils/socket';
+import { useAuth } from '../context/AuthContext';
+import { resolveFoodImage } from '../utils/imageUrl';
+
+const NAV_TABS = [
+  { id: 'overview', label: 'Overview & Sales', icon: LayoutDashboard },
+  { id: 'menu', label: 'Menu & Categories', icon: UtensilsCrossed },
+  { id: 'tables', label: 'Tables & QR Codes', icon: QrCode },
+  { id: 'staff', label: 'Staff Management', icon: Users },
+  { id: 'reservations', label: 'Reservations', icon: CalendarCheck },
+  { id: 'orders', label: 'Orders & KOTs', icon: FolderKanban },
+  { id: 'inventory', label: 'Inventory', icon: Package },
+];
+
+const AdminDashboard = () => {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const [activeTab, setActiveTab] = useState('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Data states
+  const [overview, setOverview] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [menuItems, setMenuItems] = useState([]);
+  const [tables, setTables] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [inventory, setInventory] = useState([]);
+
+  // Forms
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingDish, setEditingDish] = useState(null);
+  const [dishForm, setDishForm] = useState({
+    name: '',
+    description: '',
+    price: '',
+    categoryId: '',
+    isVeg: true,
+    prepTime: '15 min',
+    spiceLevel: 'Medium',
+    isAvailable: true,
+  });
+  const [dishImageFile, setDishImageFile] = useState(null);
+
+  const [newTableForm, setNewTableForm] = useState({ tableNumber: '', capacity: 4 });
+
+  const [staffForm, setStaffForm] = useState({
+    name: '',
+    email: '',
+    employeeId: '',
+    password: '',
+    role: 'waiter',
+    phone: '',
+  });
+
+  const [invForm, setInvForm] = useState({
+    itemName: '',
+    category: 'Grains & Spices',
+    quantity: '',
+    unit: 'kg',
+    reorderThreshold: 10,
+    supplier: '',
+  });
+
+  const notify = (msg) => {
+    setErrorMsg('');
+    setNotice(msg);
+  };
+
+  const fail = (err, fallback) => {
+    setNotice('');
+    setErrorMsg(err?.response?.data?.message || fallback);
+  };
+
+  const loadAllAdminData = useCallback(async () => {
+    try {
+      const [ov, cat, menu, tbl, stf, resv, ord, inv] = await Promise.all([
+        api.get('/admin/reports/overview'),
+        api.get('/categories'),
+        api.get('/menu'),
+        api.get('/tables'),
+        api.get('/admin/staff'),
+        api.get('/reservations'),
+        api.get('/orders'),
+        api.get('/admin/inventory'),
+      ]);
+
+      setOverview(ov.data?.data || null);
+      const cats = cat.data?.data || [];
+      setCategories(cats);
+      if (cats.length > 0 && !dishForm.categoryId) {
+        setDishForm((prev) => ({ ...prev, categoryId: cats[0]._id }));
+      }
+      setMenuItems(menu.data?.data || []);
+      setTables(tbl.data?.data || []);
+      setStaffList(stf.data?.data || []);
+      setReservations(resv.data?.data || []);
+      setOrders(ord.data?.data || []);
+      setInventory(inv.data?.data || []);
+    } catch (err) {
+      fail(err, 'Failed to load restaurant management data.');
+    }
+  }, [dishForm.categoryId]);
+
+  useEffect(() => {
+    loadAllAdminData();
+    socket.connect();
+    socket.emit('join:role', 'admin');
+
+    const refresh = () => loadAllAdminData();
+    socket.on('order:created', refresh);
+    socket.on('kot:statusUpdated', refresh);
+    socket.on('table:updated', refresh);
+    socket.on('bill:paid', refresh);
+    socket.on('reservation:created', refresh);
+
+    return () => {
+      socket.off('order:created', refresh);
+      socket.off('kot:statusUpdated', refresh);
+      socket.off('table:updated', refresh);
+      socket.off('bill:paid', refresh);
+      socket.off('reservation:created', refresh);
+    };
+  }, [loadAllAdminData]);
+
+  // -------- MENU & CATEGORY HANDLERS --------
+  const handleCreateCategory = async (e) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    try {
+      await api.post('/categories', { name: newCategoryName.trim() });
+      setNewCategoryName('');
+      notify('Category added.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not add category.');
+    }
+  };
+
+  const handleDeleteCategory = async (id) => {
+    try {
+      await api.delete(`/categories/${id}`);
+      notify('Category deleted.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not delete category.');
+    }
+  };
+
+  const handleSaveDish = async (e) => {
+    e.preventDefault();
+    try {
+      const formData = new FormData();
+      formData.append('name', dishForm.name);
+      formData.append('description', dishForm.description);
+      formData.append('price', dishForm.price);
+      formData.append('categoryId', dishForm.categoryId);
+      formData.append('isVeg', String(dishForm.isVeg));
+      formData.append('prepTime', dishForm.prepTime);
+      formData.append('spiceLevel', dishForm.spiceLevel);
+      formData.append('isAvailable', String(dishForm.isAvailable));
+      if (dishImageFile) {
+        formData.append('image', dishImageFile);
+      }
+
+      if (editingDish) {
+        await api.put(`/menu/${editingDish._id}`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        notify(`Updated "${dishForm.name}".`);
+      } else {
+        await api.post('/menu', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        notify(`Added "${dishForm.name}" to menu.`);
+      }
+
+      setEditingDish(null);
+      setDishImageFile(null);
+      setDishForm({
+        name: '',
+        description: '',
+        price: '',
+        categoryId: categories[0]?._id || '',
+        isVeg: true,
+        prepTime: '15 min',
+        spiceLevel: 'Medium',
+        isAvailable: true,
+      });
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not save food item.');
+    }
+  };
+
+  const startEditDish = (dish) => {
+    setEditingDish(dish);
+    setDishForm({
+      name: dish.name,
+      description: dish.description,
+      price: dish.price,
+      categoryId: dish.category?._id || dish.category || '',
+      isVeg: dish.isVeg,
+      prepTime: dish.prepTime,
+      spiceLevel: dish.spiceLevel,
+      isAvailable: dish.isAvailable,
+    });
+    setDishImageFile(null);
+  };
+
+  const handleToggleAvailability = async (id) => {
+    try {
+      await api.patch(`/menu/${id}/availability`);
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not update availability.');
+    }
+  };
+
+  const handleDeleteDish = async (id) => {
+    try {
+      await api.delete(`/menu/${id}`);
+      notify('Dish removed from menu.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not delete dish.');
+    }
+  };
+
+  // -------- TABLE & QR CODE HANDLERS --------
+  const handleCreateTable = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/tables', newTableForm);
+      setNewTableForm({ tableNumber: '', capacity: 4 });
+      notify('Table & QR code created.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not create table.');
+    }
+  };
+
+  const handleRegenerateQR = async (tableId) => {
+    try {
+      const res = await api.post(`/tables/${tableId}/qr`);
+      notify(res.data?.message || 'QR code regenerated.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Failed to regenerate QR code.');
+    }
+  };
+
+  const handleDownloadQR = (table) => {
+    if (!table.qrCodeDataUrl) return;
+    const link = document.createElement('a');
+    link.href = table.qrCodeDataUrl;
+    link.download = `dineflow-table-${String(table.tableNumber).padStart(2, '0')}-qr.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handlePrintQR = (table) => {
+    const win = window.open('', '_blank', 'width=420,height=560');
+    if (!win) return;
+    win.document.write(`
+      <html>
+        <head><title>DineFlow QR - ${table.label}</title></head>
+        <body style="font-family: Georgia, serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#FFF7EC;">
+          <div style="border: 3px solid #641E35; border-radius: 24px; padding: 32px; text-align:center; background:#FFF7EC; width:300px;">
+            <h1 style="margin:0; color:#641E35; letter-spacing:3px; font-size:26px;">DINEFLOW</h1>
+            <p style="margin:6px 0 18px; color:#FF8738; font-family:sans-serif; font-size:12px; font-weight:700; text-transform:uppercase;">
+              Authentic Indian Dining
+            </p>
+            <img src="${table.qrCodeDataUrl}" style="width:220px; height:220px; border-radius:12px; border:2px solid #FFC857;" />
+            <h2 style="margin:18px 0 6px; color:#202124; font-size:24px;">${table.label}</h2>
+            <p style="margin:0; font-family:sans-serif; font-size:12px; color:#641E35; font-weight:600;">
+              Scan QR to View Digital Menu & Order
+            </p>
+          </div>
+          <script>window.onload = function(){ window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  const handleDeleteTable = async (id) => {
+    try {
+      await api.delete(`/tables/${id}`);
+      notify('Table deleted.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not delete table.');
+    }
+  };
+
+  // -------- STAFF HANDLERS --------
+  const handleCreateStaff = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api.post('/admin/staff', staffForm);
+      notify(res.data?.message || 'Staff account created.');
+      setStaffForm({
+        name: '',
+        email: '',
+        employeeId: '',
+        password: '',
+        role: 'waiter',
+        phone: '',
+      });
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not create staff account.');
+    }
+  };
+
+  const handleToggleStaff = async (id) => {
+    try {
+      await api.patch(`/admin/staff/${id}/toggle`);
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not toggle staff status.');
+    }
+  };
+
+  // -------- RESERVATION & INVENTORY HANDLERS --------
+  const handleReservationStatus = async (id, status) => {
+    try {
+      await api.patch(`/reservations/${id}/status`, { status });
+      notify(`Reservation marked ${status}.`);
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not update reservation.');
+    }
+  };
+
+  const handleCreateInventory = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/admin/inventory', invForm);
+      setInvForm({
+        itemName: '',
+        category: 'Grains & Spices',
+        quantity: '',
+        unit: 'kg',
+        reorderThreshold: 10,
+        supplier: '',
+      });
+      notify('Inventory item added.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not add inventory item.');
+    }
+  };
+
+  const handleRestock = async (item, delta) => {
+    try {
+      await api.put(`/admin/inventory/${item._id}`, {
+        quantity: Math.max(0, item.quantity + delta),
+      });
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not update stock.');
+    }
+  };
+
+  const metrics = overview?.metrics || {};
+
+  return (
+    <div className="min-h-screen bg-cream text-charcoal flex flex-col">
+      {/* Header */}
+      <header className="bg-charcoal-950 text-cream px-4 sm:px-6 py-3.5 border-b border-white/10 flex items-center justify-between gap-4 sticky top-0 z-40">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((p) => !p)}
+            className="lg:hidden p-2 rounded-xl bg-white/10 text-cream"
+            aria-label="Toggle admin sidebar"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-burgundy-700 to-saffron-500 flex items-center justify-center">
+            <UtensilsCrossed className="w-4 h-4 text-cream" />
+          </div>
+          <div>
+            <h1 className="font-display font-bold text-lg leading-none">
+              DINE<span className="text-gold-400">FLOW</span> Owner Suite
+            </h1>
+            <p className="text-[11px] text-cream/60 mt-0.5">{user?.name}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link
+            to="/waiter"
+            className="hidden sm:inline-block px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
+          >
+            Waiter View
+          </Link>
+          <Link
+            to="/kitchen"
+            className="hidden sm:inline-block px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
+          >
+            Kitchen KDS
+          </Link>
+          <button
+            type="button"
+            onClick={loadAllAdminData}
+            className="p-2 rounded-xl bg-white/10 hover:bg-white/15"
+            title="Refresh data"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/15 text-xs font-semibold hover:bg-white/10"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Logout</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex flex-1 relative">
+        {/* Sidebar */}
+        <aside
+          className={`fixed lg:sticky top-[65px] left-0 h-[calc(100vh-65px)] w-64 bg-charcoal text-cream border-r border-white/10 p-4 z-30 transition-transform lg:translate-x-0 ${
+            sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          <div className="space-y-1.5">
+            {NAV_TABS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                    activeTab === item.id
+                      ? 'bg-gradient-to-r from-burgundy-700 to-saffron-600 text-cream shadow-warm'
+                      : 'text-cream/75 hover:bg-white/10 hover:text-cream'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Main Panel */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {notice && (
+            <div className="p-3.5 rounded-2xl bg-fresh/15 border border-fresh/40 text-charcoal text-xs font-bold flex items-center justify-between">
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice('')}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          {errorMsg && (
+            <div className="p-3.5 rounded-2xl bg-burgundy-700/15 border border-burgundy-700/40 text-burgundy-900 text-xs font-bold flex items-center justify-between">
+              <span>{errorMsg}</span>
+              <button type="button" onClick={() => setErrorMsg('')}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: OVERVIEW & ANALYTICS */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  { label: "Today's Revenue", value: `₹${metrics.todayRevenue || 0}`, tone: 'text-burgundy-700' },
+                  { label: 'Total Orders', value: metrics.totalOrders || 0, tone: 'text-charcoal' },
+                  {
+                    label: 'Tables (Active / Free)',
+                    value: `${metrics.activeTables || 0} / ${metrics.availableTables || 0}`,
+                    tone: 'text-fresh',
+                  },
+                  { label: 'Reservations / KOTs', value: `${metrics.reservationsCount || 0} / ${metrics.pendingKots || 0}`, tone: 'text-saffron-600' },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft"
+                  >
+                    <p className="text-xs font-bold uppercase tracking-wider text-charcoal/55">
+                      {kpi.label}
+                    </p>
+                    <p className={`text-2xl font-extrabold mt-2 ${kpi.tone}`}>{kpi.value}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft">
+                  <h3 className="font-bold font-display text-lg mb-4">
+                    Daily Revenue (MongoDB Live)
+                  </h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={overview?.dailySales || []}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEDCC3" />
+                        <XAxis dataKey="_id" fontSize={11} />
+                        <YAxis fontSize={11} />
+                        <Tooltip formatter={(val) => [`₹${val}`, 'Revenue']} />
+                        <Area
+                          type="monotone"
+                          dataKey="revenue"
+                          stroke="#641E35"
+                          fill="#FF8738"
+                          fillOpacity={0.25}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft">
+                  <h3 className="font-bold font-display text-lg mb-4">Popular Dishes</h3>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={overview?.popularDishes || []}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEDCC3" />
+                        <XAxis dataKey="name" fontSize={10} />
+                        <YAxis fontSize={11} />
+                        <Tooltip />
+                        <Bar dataKey="orders" fill="#641E35" radius={[8, 8, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: MENU & CATEGORIES MANAGEMENT */}
+          {activeTab === 'menu' && (
+            <div className="space-y-6">
+              {/* Categories Bar */}
+              <div className="bg-white rounded-2xl p-5 border border-burgundy-700/10 space-y-4">
+                <h2 className="font-bold font-display text-lg">Food Categories</h2>
+                <form onSubmit={handleCreateCategory} className="flex gap-2 max-w-md">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="New category name..."
+                    className="flex-1 px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-burgundy-700 text-cream text-xs font-bold"
+                  >
+                    Add Category
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap gap-2">
+                  {categories.map((cat) => (
+                    <span
+                      key={cat._id}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-xs font-semibold"
+                    >
+                      <span>{cat.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(cat._id)}
+                        className="text-burgundy-700 hover:text-burgundy-900"
+                        title="Delete category"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Add / Edit Menu Item with Image Upload */}
+              <form
+                onSubmit={handleSaveDish}
+                className="bg-white rounded-2xl p-6 border border-burgundy-700/10 shadow-card-soft space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-bold font-display text-lg">
+                    {editingDish ? `Edit Dish: ${editingDish.name}` : 'Add New Menu Dish'}
+                  </h2>
+                  {editingDish && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingDish(null)}
+                      className="text-xs font-bold text-burgundy-700 underline"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <input
+                    type="text"
+                    placeholder="Dish Name *"
+                    value={dishForm.name}
+                    onChange={(e) => setDishForm({ ...dishForm, name: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                    required
+                  />
+                  <input
+                    type="number"
+                    placeholder="Price in ₹ *"
+                    value={dishForm.price}
+                    onChange={(e) => setDishForm({ ...dishForm, price: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                    required
+                  />
+                  <select
+                    value={dishForm.categoryId}
+                    onChange={(e) => setDishForm({ ...dishForm, categoryId: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  >
+                    {categories.map((c) => (
+                      <option key={c._id} value={c._id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Prep Time (e.g. 15 min)"
+                    value={dishForm.prepTime}
+                    onChange={(e) => setDishForm({ ...dishForm, prepTime: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  />
+                </div>
+
+                <textarea
+                  rows={2}
+                  placeholder="Dish description *"
+                  value={dishForm.description}
+                  onChange={(e) => setDishForm({ ...dishForm, description: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  required
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dishForm.isVeg}
+                        onChange={(e) => setDishForm({ ...dishForm, isVeg: e.target.checked })}
+                      />
+                      <span>Vegetarian</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dishForm.isAvailable}
+                        onChange={(e) =>
+                          setDishForm({ ...dishForm, isAvailable: e.target.checked })
+                        }
+                      />
+                      <span>Available</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-cream-200 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-burgundy-700" />
+                      <span>
+                        {dishImageFile ? dishImageFile.name : 'Upload Food Photo (JPG/PNG)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => setDishImageFile(e.target.files?.[0] || null)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-burgundy-700 to-saffron-500 text-cream text-xs font-bold"
+                  >
+                    {editingDish ? 'Save Changes' : 'Add Dish to Menu'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Dish List */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {menuItems.map((dish) => (
+                  <div
+                    key={dish._id}
+                    className="bg-white rounded-2xl overflow-hidden border border-burgundy-700/10 shadow-sm flex flex-col justify-between"
+                  >
+                    <div className="flex gap-3 p-4">
+                      <img
+                        src={resolveFoodImage(dish.image)}
+                        alt={dish.name}
+                        className="w-20 h-20 rounded-xl object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] font-bold uppercase text-saffron-700">
+                          {dish.categoryName}
+                        </span>
+                        <h3 className="font-bold text-sm truncate">{dish.name}</h3>
+                        <p className="text-sm font-extrabold text-burgundy-700 mt-0.5">
+                          ₹{dish.price}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="px-4 pb-3 pt-2 border-t border-cream-200 flex items-center justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleAvailability(dish._id)}
+                        className={`px-2.5 py-1 rounded-lg font-bold ${
+                          dish.isAvailable
+                            ? 'bg-fresh/15 text-fresh'
+                            : 'bg-charcoal/10 text-charcoal/60'
+                        }`}
+                      >
+                        {dish.isAvailable ? 'Available' : 'Sold Out'}
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startEditDish(dish)}
+                          className="p-1.5 rounded-lg bg-cream-200 text-charcoal"
+                          title="Edit"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDish(dish._id)}
+                          className="p-1.5 rounded-lg bg-burgundy-700/10 text-burgundy-700"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: TABLES & QR CODE MANAGEMENT */}
+          {activeTab === 'tables' && (
+            <div className="space-y-6">
+              <div className="bg-charcoal text-cream rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-bold font-display text-xl text-gold-400">
+                    Table QR Code Management
+                  </h2>
+                  <p className="text-xs text-cream/75 mt-1">
+                    Each QR code opens DineFlow’s digital menu locked to that specific table.
+                    When deploying live, update <code className="text-gold-300">PUBLIC_CLIENT_URL</code> in{' '}
+                    <code className="text-gold-300">server/.env</code> to your public restaurant
+                    domain and click Regenerate.
+                  </p>
+                </div>
+
+                <form onSubmit={handleCreateTable} className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Table #"
+                    value={newTableForm.tableNumber}
+                    onChange={(e) =>
+                      setNewTableForm({ ...newTableForm, tableNumber: e.target.value })
+                    }
+                    className="w-24 px-3 py-2 rounded-xl bg-charcoal-950 border border-white/15 text-xs text-cream"
+                    required
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Seats"
+                    value={newTableForm.capacity}
+                    onChange={(e) =>
+                      setNewTableForm({ ...newTableForm, capacity: e.target.value })
+                    }
+                    className="w-20 px-3 py-2 rounded-xl bg-charcoal-950 border border-white/15 text-xs text-cream"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-saffron-500 text-charcoal text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Table
+                  </button>
+                </form>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {tables.map((tbl) => (
+                  <div
+                    key={tbl._id}
+                    className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft flex flex-col items-center text-center space-y-3"
+                  >
+                    <div className="w-full flex items-center justify-between">
+                      <span className="font-bold font-display text-lg text-burgundy-700">
+                        {tbl.label}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cream-200 text-charcoal">
+                        QR v{tbl.qrVersion || 1} · {tbl.status}
+                      </span>
+                    </div>
+
+                    {tbl.qrCodeDataUrl ? (
+                      <img
+                        src={tbl.qrCodeDataUrl}
+                        alt={`QR Code for ${tbl.label}`}
+                        className="w-40 h-40 rounded-xl border-2 border-gold-400"
+                      />
+                    ) : (
+                      <div className="w-40 h-40 rounded-xl bg-cream-200 flex items-center justify-center text-xs">
+                        QR Not Generated
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-charcoal/65 break-all">
+                      {tbl.qrTargetUrl}
+                    </p>
+
+                    <div className="w-full grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadQR(tbl)}
+                        className="py-2 px-2.5 rounded-xl bg-burgundy-700 text-cream text-xs font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Download
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintQR(tbl)}
+                        className="py-2 px-2.5 rounded-xl bg-charcoal text-cream text-xs font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Print
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRegenerateQR(tbl._id)}
+                        className="py-2 px-2.5 rounded-xl bg-saffron-500/20 text-saffron-700 text-xs font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Regenerate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTable(tbl._id)}
+                        className="py-2 px-2.5 rounded-xl bg-burgundy-700/10 text-burgundy-700 text-xs font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: STAFF MANAGEMENT */}
+          {activeTab === 'staff' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleCreateStaff}
+                className="lg:col-span-5 bg-white rounded-2xl p-6 border border-burgundy-700/10 shadow-card-soft space-y-4 h-fit"
+              >
+                <h2 className="font-bold font-display text-lg">Create Staff Account</h2>
+                <p className="text-xs text-charcoal/65">
+                  Staff members log in via the Staff Login portal using their Employee ID or
+                  email.
+                </p>
+
+                <input
+                  type="text"
+                  placeholder="Full Name *"
+                  value={staffForm.name}
+                  onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  required
+                />
+                <input
+                  type="email"
+                  placeholder="Work Email *"
+                  value={staffForm.email}
+                  onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  required
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    placeholder="Employee ID (e.g. WAIT-02)"
+                    value={staffForm.employeeId}
+                    onChange={(e) =>
+                      setStaffForm({ ...staffForm, employeeId: e.target.value })
+                    }
+                    className="px-3.5 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm uppercase"
+                  />
+                  <select
+                    value={staffForm.role}
+                    onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
+                    className="px-3.5 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm font-semibold"
+                  >
+                    <option value="waiter">Waiter</option>
+                    <option value="kitchen">Kitchen Staff</option>
+                  </select>
+                </div>
+                <input
+                  type="password"
+                  placeholder="Temporary Password (min 6 chars) *"
+                  value={staffForm.password}
+                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-burgundy-700 text-cream font-bold text-sm"
+                >
+                  Create Staff Account
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-burgundy-700/10 space-y-3">
+                <h2 className="font-bold font-display text-lg">Restaurant Staff Directory</h2>
+                {staffList.map((member) => (
+                  <div
+                    key={member._id}
+                    className="p-4 rounded-xl bg-cream-100 border border-burgundy-700/10 flex items-center justify-between gap-4"
+                  >
+                    <div>
+                      <p className="font-bold text-sm">
+                        {member.name}{' '}
+                        <span className="text-xs text-burgundy-700">
+                          ({member.employeeId || 'NO-ID'})
+                        </span>
+                      </p>
+                      <p className="text-xs text-charcoal/65">
+                        {member.email} · Role: <strong className="uppercase">{member.role}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStaff(member._id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                        member.isActive
+                          ? 'bg-fresh/15 text-fresh'
+                          : 'bg-burgundy-700/15 text-burgundy-700'
+                      }`}
+                    >
+                      {member.isActive ? 'Active' : 'Inactive'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: RESERVATIONS */}
+          {activeTab === 'reservations' && (
+            <div className="bg-white rounded-2xl p-6 border border-burgundy-700/10 space-y-4">
+              <h2 className="font-bold font-display text-lg">Table Reservations</h2>
+              <div className="space-y-3">
+                {reservations.length === 0 ? (
+                  <p className="text-xs text-charcoal/60">No reservations found yet.</p>
+                ) : (
+                  reservations.map((r) => (
+                    <div
+                      key={r._id}
+                      className="p-4 rounded-xl bg-cream-100 border border-burgundy-700/10 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-sm">
+                          {r.confirmationCode} · {r.customerName} ({r.phone})
+                        </p>
+                        <p className="text-xs text-charcoal/70">
+                          Table {String(r.tableNumber).padStart(2, '0')} · {r.guests} Guests ·{' '}
+                          {r.date} at {r.timeSlot}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 rounded-full bg-white text-xs font-bold">
+                          {r.status}
+                        </span>
+                        {r.status === 'Confirmed' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleReservationStatus(r._id, 'Seated')}
+                              className="px-3 py-1 rounded-lg bg-fresh text-white text-xs font-bold"
+                            >
+                              Seat
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleReservationStatus(r._id, 'Cancelled')}
+                              className="px-3 py-1 rounded-lg bg-burgundy-700 text-cream text-xs font-bold"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: ORDERS */}
+          {activeTab === 'orders' && (
+            <div className="bg-white rounded-2xl p-6 border border-burgundy-700/10 space-y-4">
+              <h2 className="font-bold font-display text-lg">All Restaurant Orders</h2>
+              <div className="space-y-3">
+                {orders.map((ord) => (
+                  <div
+                    key={ord._id}
+                    className="p-4 rounded-xl bg-cream-100 border border-burgundy-700/10 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-bold text-sm">
+                        {ord.orderNumber} · Table {String(ord.tableNumber).padStart(2, '0')} (
+                        {ord.source?.toUpperCase()})
+                      </p>
+                      <p className="text-xs text-charcoal/70">
+                        {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-extrabold text-burgundy-700">₹{ord.subtotal}</span>
+                      <span className="px-2.5 py-1 rounded-full bg-white text-xs font-bold">
+                        {ord.status}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: INVENTORY */}
+          {activeTab === 'inventory' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleCreateInventory}
+                className="lg:col-span-4 bg-white rounded-2xl p-5 border border-burgundy-700/10 space-y-3 h-fit"
+              >
+                <h2 className="font-bold font-display text-lg">Add Ingredient</h2>
+                <input
+                  type="text"
+                  placeholder="Ingredient Name *"
+                  value={invForm.itemName}
+                  onChange={(e) => setInvForm({ ...invForm, itemName: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  required
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    placeholder="Qty *"
+                    value={invForm.quantity}
+                    onChange={(e) => setInvForm({ ...invForm, quantity: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="Unit (kg/L)"
+                    value={invForm.unit}
+                    onChange={(e) => setInvForm({ ...invForm, unit: e.target.value })}
+                    className="px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                  />
+                </div>
+                <input
+                  type="number"
+                  placeholder="Reorder Alert Threshold"
+                  value={invForm.reorderThreshold}
+                  onChange={(e) =>
+                    setInvForm({ ...invForm, reorderThreshold: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-burgundy-700 text-cream text-xs font-bold"
+                >
+                  Save Ingredient
+                </button>
+              </form>
+
+              <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {inventory.map((item) => {
+                  const isLow = item.quantity <= item.reorderThreshold;
+                  return (
+                    <div
+                      key={item._id}
+                      className={`bg-white rounded-2xl p-4 border ${
+                        isLow ? 'border-saffron-500 bg-saffron-50/40' : 'border-burgundy-700/10'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <h3 className="font-bold text-sm">{item.itemName}</h3>
+                          <p className="text-xs text-charcoal/60">{item.supplier}</p>
+                        </div>
+                        {isLow && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-saffron-500 text-charcoal text-[10px] font-bold">
+                            <AlertTriangle className="w-3 h-3" /> Low Stock
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between mt-4 pt-3 border-t border-cream-200">
+                        <span className="text-base font-extrabold text-burgundy-700">
+                          {item.quantity} {item.unit}
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleRestock(item, -1)}
+                            className="px-2.5 py-1 rounded-lg bg-cream-200 text-xs font-bold"
+                          >
+                            -1
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRestock(item, 5)}
+                            className="px-2.5 py-1 rounded-lg bg-fresh text-white text-xs font-bold"
+                          >
+                            +5 Restock
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default AdminDashboard;

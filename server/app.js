@@ -1,0 +1,92 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import mongoose from 'mongoose';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import authRoutes from './routes/authRoutes.js';
+import menuRoutes from './routes/menuRoutes.js';
+import tableRoutes from './routes/tableRoutes.js';
+import reservationRoutes from './routes/reservationRoutes.js';
+import orderRoutes from './routes/orderRoutes.js';
+import kotRoutes from './routes/kotRoutes.js';
+import billingRoutes from './routes/billingRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import { notFound, errorHandler } from './middleware/errorMiddleware.js';
+
+const app = express();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Security HTTP headers (allowing cross-origin images from /uploads)
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+
+// Rate limiting on API routes
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many requests from this IP, please try again later.',
+  },
+});
+app.use('/api', apiLimiter);
+
+// Cross-Origin Resource Sharing (CORS)
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    credentials: true,
+  })
+);
+
+// Body parsers
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Serve uploaded food images statically
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Welcome API Route
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    message: 'Welcome to DineFlow – Smart Restaurant Management System API!',
+  });
+});
+
+// Health Check Route
+app.get('/api/health', (req, res) => {
+  const dbStates = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  res.json({
+    success: true,
+    service: 'DineFlow Restaurant API',
+    environment: process.env.NODE_ENV || 'development',
+    database: dbStates[mongoose.connection.readyState] || 'unknown',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Mount DineFlow REST API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api', menuRoutes); // /api/categories, /api/menu
+app.use('/api/tables', tableRoutes);
+app.use('/api/reservations', reservationRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/kots', kotRoutes);
+app.use('/api', billingRoutes); // /api/bills, /api/payments
+app.use('/api/admin', adminRoutes);
+
+// Error Handling Middlewares
+app.use(notFound);
+app.use(errorHandler);
+
+export default app;

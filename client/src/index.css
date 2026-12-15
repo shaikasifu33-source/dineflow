@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-cream text-charcoal antialiased font-sans min-h-screen selection:bg-burgundy-700 selection:text-cream;
+  }
+}
+
+/* Warm light glassmorphism for DineFlow dining views */
+.glass-light {
+  background: rgba(255, 247, 236, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(100, 30, 53, 0.12);
+}
+
+/* Dark glassmorphism for Hero 3D overlay & Charcoal surfaces */
+.glass-dark {
+  background: rgba(32, 33, 36, 0.8);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Backward-compatible alias for authenticated dashboard cards */
+.glass {
+  background: rgba(32, 33, 36, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Warm Indian culinary gradient mesh for hero section */
+.hero-mesh {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(100, 30, 53, 0.48), transparent 46%),
+    radial-gradient(circle at 82% 28%, rgba(255, 135, 56, 0.25), transparent 44%),
+    radial-gradient(circle at 55% 80%, rgba(255, 200, 87, 0.16), transparent 48%),
+    linear-gradient(135deg, #161315 0%, #202124 55%, #2D121D 100%);
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(32, 33, 36, 0.06);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 30, 53, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 30, 53, 0.65);
+}
