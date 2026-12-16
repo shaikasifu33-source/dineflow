@@ -1,7 +1,16 @@
 const normalizeOrigin = (url) => String(url || '').trim().replace(/\/+$/, '');
 
+const APPROVED_PRODUCTION_ORIGINS = [
+  'https://dineflow-frontend-gamma.vercel.app',
+];
+
 export const getAllowedOrigins = () => {
-  const configured = [process.env.CLIENT_URL, process.env.PUBLIC_CLIENT_URL]
+  const configured = [
+    process.env.CLIENT_URL,
+    process.env.FRONTEND_URL,
+    process.env.PUBLIC_CLIENT_URL,
+    ...APPROVED_PRODUCTION_ORIGINS,
+  ]
     .filter(Boolean)
     .flatMap((value) => String(value).split(','))
     .map(normalizeOrigin)

@@ -49,7 +49,10 @@ app.use('/api', apiLimiter);
 app.use(
   cors({
     origin: corsOriginValidator,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true,
+    optionsSuccessStatus: 200,
   })
 );
 
@@ -71,11 +74,14 @@ app.get('/', (req, res) => {
 // Health Check Route
 app.get('/api/health', (req, res) => {
   const dbStates = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  const state = dbStates[mongoose.connection.readyState] || 'unknown';
+  const dbError = state === 'connected' ? null : req.app.get('dbError') || null;
   res.json({
     success: true,
     service: 'DineFlow Restaurant API',
     environment: process.env.NODE_ENV || 'development',
-    database: dbStates[mongoose.connection.readyState] || 'unknown',
+    database: state,
+    ...(dbError ? { dbStatusDetail: dbError } : {}),
     timestamp: new Date().toISOString(),
   });
 });

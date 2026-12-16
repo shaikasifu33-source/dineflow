@@ -15,10 +15,12 @@ services:
         generateValue: true
       - key: JWT_EXPIRES_IN
         value: 7d
+      - key: FRONTEND_URL
+        value: https://dineflow-frontend-gamma.vercel.app
       - key: CLIENT_URL
-        sync: false
+        value: https://dineflow-frontend-gamma.vercel.app
       - key: PUBLIC_CLIENT_URL
-        sync: false
+        value: https://dineflow-frontend-gamma.vercel.app
       - key: RESTAURANT_UPI_ID
         value: dineflow@upi
       - key: TAX_RATE

@@ -21,8 +21,11 @@ export const createTableSessionId = () => {
 export const getPublicClientBaseUrl = () => {
   const rawBase =
     process.env.PUBLIC_CLIENT_URL ||
+    process.env.FRONTEND_URL ||
     (process.env.CLIENT_URL ? String(process.env.CLIENT_URL).split(',')[0] : '') ||
-    'http://localhost:5173';
+    (process.env.NODE_ENV === 'production'
+      ? 'https://dineflow-frontend-gamma.vercel.app'
+      : 'http://localhost:5173');
   return String(rawBase).trim().replace(/\/+$/, '');
 };
 

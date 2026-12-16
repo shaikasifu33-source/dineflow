@@ -36,12 +36,20 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+const sanitizeDbError = (err) => {
+  const msg = String(err?.message || 'Unknown database error');
+  return msg.replace(/mongodb(\+srv)?:\/\/[^\s]+/gi, '[REDACTED_URI]');
+};
+
 const bootstrapDatabase = async () => {
   try {
     await connectDB();
+    app.set('dbError', null);
     await seedDatabase();
   } catch (err) {
-    console.error(`Database connection/seed error: ${err.message}`);
+    const safeMsg = sanitizeDbError(err);
+    app.set('dbError', safeMsg);
+    console.error(`Database connection/seed error: ${safeMsg}`);
     if (process.env.NODE_ENV === 'production') {
       // Retry transient Atlas network errors every 15s instead of crashing the HTTP health endpoint
       setTimeout(bootstrapDatabase, 15000);
