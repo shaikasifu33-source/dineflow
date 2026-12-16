@@ -133,11 +133,11 @@ const AnalyticsAndContactSection = () => {
                   <span>Reserve a Table</span>
                 </Link>
                 <Link
-                  to="/menu?table=1"
+                  to="/menu"
                   className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-cream font-semibold text-sm transition-all"
                 >
                   <QrCode className="w-4 h-4 text-gold-400" />
-                  <span>Scan Table QR Demo</span>
+                  <span>Explore Digital Menu</span>
                 </Link>
               </div>
             </div>
@@ -166,8 +166,8 @@ const AnalyticsAndContactSection = () => {
             <Link to="/menu" className="hover:text-gold-400 transition-colors">
               Full Menu
             </Link>
-            <Link to="/menu?table=1" className="hover:text-gold-400 transition-colors">
-              QR Table Menu
+            <Link to="/menu" className="hover:text-gold-400 transition-colors">
+              Digital Menu
             </Link>
             <Link to="/reservations" className="hover:text-gold-400 transition-colors">
               Table Reservations

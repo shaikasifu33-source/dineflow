@@ -8,6 +8,13 @@ const TableSchema = new mongoose.Schema(
       unique: true,
       min: 1,
     },
+    uniqueTableId: {
+      type: String,
+      required: [true, 'Unique table QR identifier is required'],
+      unique: true,
+      trim: true,
+      index: true,
+    },
     label: {
       type: String,
       required: true,
@@ -24,6 +31,10 @@ const TableSchema = new mongoose.Schema(
       enum: ['Available', 'Reserved', 'Occupied', 'Billing', 'Cleaning'],
       default: 'Available',
       index: true,
+    },
+    activeSessionId: {
+      type: String,
+      default: null,
     },
     qrTargetUrl: {
       type: String,

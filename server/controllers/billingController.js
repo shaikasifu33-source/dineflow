@@ -2,7 +2,10 @@ import Bill from '../models/Bill.js';
 import Payment from '../models/Payment.js';
 import Order from '../models/Order.js';
 import Table from '../models/Table.js';
-import { emitToRoles, emitToTable } from '../sockets/socketHandler.js';
+import {
+  emitToRoles,
+  emitToRooms,
+} from '../sockets/socketHandler.js';
 
 const nextBillNumber = async () => {
   const count = await Bill.countDocuments();
@@ -60,15 +63,13 @@ export const generateBill = async (req, res, next) => {
       generatedBy: req.user._id,
     });
 
-    order.status = 'Billed';
-    await order.save();
-
     const table = await Table.findByIdAndUpdate(
       order.table,
       { status: 'Billing' },
       { new: true }
     );
 
+    emitToRoles(req, ['waiter', 'admin'], 'table-status-updated', table);
     emitToRoles(req, ['waiter', 'admin'], 'table:updated', table);
     res.status(201).json({ success: true, data: bill });
   } catch (error) {
@@ -79,9 +80,9 @@ export const generateBill = async (req, res, next) => {
 export const recordPayment = async (req, res, next) => {
   try {
     const { billId, method, transactionRef = '' } = req.body;
-    if (!['Cash', 'Card', 'UPI'].includes(method)) {
+    if (!['Cash', 'Pay at Counter', 'Card', 'UPI'].includes(method)) {
       res.status(400);
-      throw new Error('Payment method must be Cash, Card, or UPI.');
+      throw new Error('Payment method must be Cash, Pay at Counter, Card, or UPI.');
     }
 
     const bill = await Bill.findById(billId);
@@ -100,26 +101,46 @@ export const recordPayment = async (req, res, next) => {
       tableNumber: bill.tableNumber,
       amount: bill.totalAmount,
       method,
-      status: 'Completed',
+      status: 'Paid',
       transactionRef:
-        transactionRef || `${method.toUpperCase()}-${Date.now().toString().slice(-6)}`,
+        transactionRef || `${method.replace(/\s+/g, '').toUpperCase()}-${Date.now().toString().slice(-6)}`,
       recordedBy: req.user._id,
     });
 
     bill.paymentStatus = 'Paid';
     await bill.save();
 
-    await Order.findByIdAndUpdate(bill.order, { status: 'Completed' });
+    const order = await Order.findByIdAndUpdate(
+      bill.order,
+      { paymentStatus: 'Paid', paymentMethod: method },
+      { new: true }
+    );
 
     const table = await Table.findByIdAndUpdate(
       bill.table,
-      { status: 'Available', currentOrder: null },
+      { status: 'Available', currentOrder: null, activeSessionId: null },
       { new: true }
     );
 
     emitToRoles(req, ['waiter', 'admin'], 'bill:paid', { bill, payment, table });
+    emitToRooms(
+      req,
+      ['role:waiter', 'role:admin', table?.uniqueTableId ? `table:${table.uniqueTableId}` : null],
+      'table-status-updated',
+      table
+    );
     emitToRoles(req, ['waiter', 'admin'], 'table:updated', table);
-    emitToTable(req, bill.tableNumber, 'table:orderUpdated', { order: null, kots: [] });
+    if (order) {
+      emitToRooms(
+        req,
+        [
+          order.uniqueTableId ? `table:${order.uniqueTableId}` : null,
+          `order:${order._id}`,
+        ],
+        'order-status-updated',
+        { order }
+      );
+    }
 
     res.status(201).json({
       success: true,

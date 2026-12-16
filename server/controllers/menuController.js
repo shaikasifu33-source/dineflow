@@ -1,5 +1,6 @@
 import Category from '../models/Category.js';
 import MenuItem from '../models/MenuItem.js';
+import { emitToRoles } from '../sockets/socketHandler.js';
 
 const toSlug = (text) =>
   text
@@ -7,6 +8,14 @@ const toSlug = (text) =>
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+
+const emitMenuUpdated = (req, payload = {}) => {
+  const io = req.app.get('io');
+  if (io) {
+    io.emit('menu:updated', payload);
+  }
+  emitToRoles(req, ['admin', 'waiter'], 'menu:updated', payload);
+};
 
 // ---------------- CATEGORIES ----------------
 
@@ -44,6 +53,7 @@ export const createCategory = async (req, res, next) => {
       displayOrder: Number(displayOrder) || 0,
     });
 
+    emitMenuUpdated(req, { action: 'category_created', category });
     res.status(201).json({ success: true, data: category });
   } catch (error) {
     next(error);
@@ -72,6 +82,7 @@ export const updateCategory = async (req, res, next) => {
     if (isActive !== undefined) category.isActive = Boolean(isActive);
 
     await category.save();
+    emitMenuUpdated(req, { action: 'category_updated', category });
     res.json({ success: true, data: category });
   } catch (error) {
     next(error);
@@ -94,6 +105,7 @@ export const deleteCategory = async (req, res, next) => {
       throw new Error('Category not found.');
     }
 
+    emitMenuUpdated(req, { action: 'category_deleted', deletedId: req.params.id });
     res.json({ success: true, message: 'Category deleted.' });
   } catch (error) {
     next(error);
@@ -104,7 +116,16 @@ export const deleteCategory = async (req, res, next) => {
 
 export const getMenuItems = async (req, res, next) => {
   try {
-    const { category, search, veg, availableOnly } = req.query;
+    const {
+      category,
+      search,
+      veg,
+      availableOnly,
+      special,
+      recommended,
+      popular,
+      sort,
+    } = req.query;
     const filter = {};
 
     if (category && category !== 'All') {
@@ -113,14 +134,22 @@ export const getMenuItems = async (req, res, next) => {
     if (veg === 'true') filter.isVeg = true;
     if (veg === 'false') filter.isVeg = false;
     if (availableOnly === 'true') filter.isAvailable = true;
+    if (special === 'true') filter.isTodaySpecial = true;
+    if (recommended === 'true') filter.isRecommended = true;
+    if (popular === 'true') filter.isSignature = true;
     if (search && search.trim()) {
       const regex = new RegExp(search.trim(), 'i');
       filter.$or = [{ name: regex }, { description: regex }, { categoryName: regex }];
     }
 
+    let sortObj = { isSignature: -1, isRecommended: -1, createdAt: 1 };
+    if (sort === 'price-asc') sortObj = { price: 1 };
+    else if (sort === 'price-desc') sortObj = { price: -1 };
+    else if (sort === 'popular') sortObj = { orderCount: -1, isSignature: -1 };
+
     const items = await MenuItem.find(filter)
       .populate('category', 'name slug')
-      .sort({ isSignature: -1, createdAt: 1 });
+      .sort(sortObj);
 
     res.json({ success: true, data: items });
   } catch (error) {
@@ -154,6 +183,8 @@ export const createMenuItem = async (req, res, next) => {
       prepTime,
       spiceLevel,
       isSignature,
+      isRecommended,
+      isTodaySpecial,
       imageUrl,
     } = req.body;
 
@@ -190,8 +221,11 @@ export const createMenuItem = async (req, res, next) => {
       prepTime: prepTime || '15 min',
       spiceLevel: spiceLevel || 'Medium',
       isSignature: isSignature === true || isSignature === 'true',
+      isRecommended: isRecommended === true || isRecommended === 'true',
+      isTodaySpecial: isTodaySpecial === true || isTodaySpecial === 'true',
     });
 
+    emitMenuUpdated(req, { action: 'created', item });
     res.status(201).json({ success: true, data: item });
   } catch (error) {
     next(error);
@@ -217,6 +251,8 @@ export const updateMenuItem = async (req, res, next) => {
       prepTime,
       spiceLevel,
       isSignature,
+      isRecommended,
+      isTodaySpecial,
       imageUrl,
     } = req.body;
 
@@ -231,6 +267,12 @@ export const updateMenuItem = async (req, res, next) => {
     }
     if (isSignature !== undefined) {
       item.isSignature = isSignature === true || isSignature === 'true';
+    }
+    if (isRecommended !== undefined) {
+      item.isRecommended = isRecommended === true || isRecommended === 'true';
+    }
+    if (isTodaySpecial !== undefined) {
+      item.isTodaySpecial = isTodaySpecial === true || isTodaySpecial === 'true';
     }
 
     if (categoryId || categoryName) {
@@ -250,6 +292,7 @@ export const updateMenuItem = async (req, res, next) => {
     }
 
     await item.save();
+    emitMenuUpdated(req, { action: 'updated', item });
     res.json({ success: true, data: item });
   } catch (error) {
     next(error);
@@ -265,6 +308,7 @@ export const toggleMenuAvailability = async (req, res, next) => {
     }
     item.isAvailable = !item.isAvailable;
     await item.save();
+    emitMenuUpdated(req, { action: 'availability', item });
     res.json({ success: true, data: item });
   } catch (error) {
     next(error);
@@ -278,6 +322,7 @@ export const deleteMenuItem = async (req, res, next) => {
       res.status(404);
       throw new Error('Menu item not found.');
     }
+    emitMenuUpdated(req, { action: 'deleted', deletedId: req.params.id });
     res.json({ success: true, message: 'Menu item removed.' });
   } catch (error) {
     next(error);

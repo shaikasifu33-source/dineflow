@@ -23,14 +23,14 @@ const PaymentSchema = new mongoose.Schema(
     },
     method: {
       type: String,
-      enum: ['Cash', 'Card', 'UPI'],
+      enum: ['Cash', 'Pay at Counter', 'Card', 'UPI'],
       required: true,
       index: true,
     },
     status: {
       type: String,
-      enum: ['Completed', 'Failed'],
-      default: 'Completed',
+      enum: ['Pending', 'Paid', 'Failed', 'Refunded', 'Completed'],
+      default: 'Paid',
     },
     transactionRef: {
       type: String,

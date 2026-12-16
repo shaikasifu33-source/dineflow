@@ -166,11 +166,11 @@ const Reservations = () => {
 
                 <div className="flex flex-wrap gap-3">
                   <Link
-                    to={`/menu?table=${confirmedReservation.tableNumber}`}
+                    to="/menu"
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-burgundy-700 text-cream text-xs font-bold"
                   >
                     <QrCode className="w-4 h-4" />
-                    <span>Preview Menu</span>
+                    <span>Browse Digital Menu</span>
                   </Link>
                   <button
                     type="button"

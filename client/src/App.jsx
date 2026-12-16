@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Landing from './pages/Landing';
 import Menu from './pages/Menu';
 import Reservations from './pages/Reservations';
+import OrderTracking from './pages/OrderTracking';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
@@ -25,6 +26,7 @@ function App() {
             <Route path="/" element={<Landing />} />
             <Route path="/menu" element={<Menu />} />
             <Route path="/menu/:tableId" element={<Menu />} />
+            <Route path="/track/:orderId" element={<OrderTracking />} />
             <Route path="/reservations" element={<Reservations />} />
 
             {/* Authentication */}

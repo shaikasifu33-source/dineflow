@@ -5,7 +5,6 @@ import {
   ArrowRight,
   CalendarCheck,
   Flame,
-  QrCode,
   Sparkles,
   Utensils,
   UtensilsCrossed,
@@ -118,43 +117,13 @@ const Landing = () => {
               <div className="lg:col-span-6 relative">
                 <Suspense
                   fallback={
-                    <div className="h-[380px] sm:h-[450px] flex items-center justify-center">
+                    <div className="h-[360px] sm:h-[440px] lg:h-[520px] flex items-center justify-center">
                       <div className="w-24 h-24 rounded-full border-4 border-gold-400/30 border-t-gold-400 animate-spin" />
                     </div>
                   }
                 >
                   <HeroScene3D />
                 </Suspense>
-
-                <motion.div
-                  animate={{ y: [0, -7, 0] }}
-                  transition={{ repeat: Infinity, duration: 5, ease: 'easeInOut' }}
-                  className="hidden sm:flex items-center gap-3 glass-dark rounded-2xl px-4 py-3 shadow-2xl absolute top-6 left-0 lg:-left-2"
-                >
-                  <img
-                    src="/images/menu/hyderabadi-chicken-biryani.jpg"
-                    alt="Hyderabadi Chicken Dum Biryani"
-                    className="w-11 h-11 rounded-xl object-cover border border-gold-400/40"
-                  />
-                  <div>
-                    <p className="text-xs font-bold text-cream">Hyderabadi Chicken Dum Biryani</p>
-                    <p className="text-[11px] text-gold-400">Copper Handi · ₹340</p>
-                  </div>
-                </motion.div>
-
-                <motion.div
-                  animate={{ y: [0, 7, 0] }}
-                  transition={{ repeat: Infinity, duration: 5.5, ease: 'easeInOut' }}
-                  className="hidden sm:flex items-center gap-3 glass-dark rounded-2xl px-4 py-3 shadow-2xl absolute bottom-6 right-0"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-fresh/20 text-fresh flex items-center justify-center">
-                    <QrCode className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-cream">Table QR Ordering</p>
-                    <p className="text-[11px] text-cream/70">Scan at your table & order</p>
-                  </div>
-                </motion.div>
               </div>
             </div>
           </div>

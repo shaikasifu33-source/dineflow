@@ -4,8 +4,6 @@ import { QrCode, Camera, ArrowRight } from 'lucide-react';
 import { DINE_IN_STEPS, RESTAURANT_GALLERY } from './LandingData';
 import { ScrollReveal, StaggerContainer, StaggerItem } from '../MotionPrimitives';
 
-const DEMO_TABLES = [1, 2, 3, 4];
-
 const WorkflowAndKdsSection = () => {
   return (
     <>
@@ -27,21 +25,16 @@ const WorkflowAndKdsSection = () => {
               </p>
             </div>
 
-            {/* Quick Table QR Preview Pills */}
+            {/* Quick Digital Menu CTA */}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-charcoal/60 uppercase tracking-wider mr-1">
-                Try Table QR:
-              </span>
-              {DEMO_TABLES.map((num) => (
-                <Link
-                  key={num}
-                  to={`/menu?table=${num}`}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-burgundy-700 hover:text-cream text-burgundy-700 border border-burgundy-700/20 text-xs font-bold shadow-sm transition-all"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Table {String(num).padStart(2, '0')}</span>
-                </Link>
-              ))}
+              <Link
+                to="/menu"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-burgundy-700 hover:bg-burgundy-800 text-cream text-xs font-bold shadow-warm transition-all"
+              >
+                <QrCode className="w-4 h-4 text-gold-300" />
+                <span>Browse Digital Menu</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
           </ScrollReveal>
 

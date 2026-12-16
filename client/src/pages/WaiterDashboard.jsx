@@ -15,7 +15,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import api from '../services/api';
-import socket from '../utils/socket';
+import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
 
 const TABLE_STATUS_COLORS = {
@@ -30,11 +30,12 @@ const WaiterDashboard = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState('tables'); // tables | order | billing
+  const [tab, setTab] = useState('tables'); // tables | order | requests | billing
   const [tables, setTables] = useState([]);
   const [menu, setMenu] = useState([]);
   const [kots, setKots] = useState([]);
   const [bills, setBills] = useState([]);
+  const [waiterRequests, setWaiterRequests] = useState([]);
   const [notice, setNotice] = useState('');
 
   // Order POS state
@@ -50,11 +51,12 @@ const WaiterDashboard = () => {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [tblRes, menuRes, kotRes, billRes] = await Promise.all([
+      const [tblRes, menuRes, kotRes, billRes, reqRes] = await Promise.all([
         api.get('/tables'),
         api.get('/menu?availableOnly=true'),
         api.get('/kots'),
         api.get('/bills'),
+        api.get('/waiter-requests'),
       ]);
       const tblList = tblRes.data?.data || [];
       setTables(tblList);
@@ -64,6 +66,7 @@ const WaiterDashboard = () => {
       setMenu(menuRes.data?.data || []);
       setKots(kotRes.data?.data || []);
       setBills(billRes.data?.data || []);
+      setWaiterRequests(reqRes.data?.data || []);
     } catch (err) {
       console.error('Failed to load waiter workspace', err);
     }
@@ -71,11 +74,10 @@ const WaiterDashboard = () => {
 
   useEffect(() => {
     loadWorkspace();
-    socket.connect();
-    socket.emit('join:role', 'waiter');
+    connectStaffSocket('waiter');
 
     const handleKotReady = ({ kot }) => {
-      if (kot.status === 'Ready') {
+      if (kot?.status === 'Ready') {
         setNotice(
           `READY TO SERVE: ${kot.kotNumber} for Table ${String(kot.tableNumber).padStart(2, '0')}!`
         );
@@ -83,20 +85,57 @@ const WaiterDashboard = () => {
       loadWorkspace();
     };
 
+    const handleNewWaiterRequest = (reqDoc) => {
+      setNotice(
+        `CALL WAITER · Table ${String(reqDoc.tableNumber).padStart(2, '0')}: ${reqDoc.requestType}`
+      );
+      loadWorkspace();
+    };
+
     const handleRefresh = () => loadWorkspace();
 
     socket.on('kot:statusUpdated', handleKotReady);
+    socket.on('table-status-updated', handleRefresh);
     socket.on('table:updated', handleRefresh);
+    socket.on('new-order', handleRefresh);
     socket.on('order:created', handleRefresh);
+    socket.on('order-status-updated', handleRefresh);
     socket.on('bill:paid', handleRefresh);
+    socket.on('waiter-request-created', handleNewWaiterRequest);
+    socket.on('waiter-request-accepted', handleRefresh);
+    socket.on('waiter-request-completed', handleRefresh);
 
     return () => {
       socket.off('kot:statusUpdated', handleKotReady);
+      socket.off('table-status-updated', handleRefresh);
       socket.off('table:updated', handleRefresh);
+      socket.off('new-order', handleRefresh);
       socket.off('order:created', handleRefresh);
+      socket.off('order-status-updated', handleRefresh);
       socket.off('bill:paid', handleRefresh);
+      socket.off('waiter-request-created', handleNewWaiterRequest);
+      socket.off('waiter-request-accepted', handleRefresh);
+      socket.off('waiter-request-completed', handleRefresh);
     };
   }, [loadWorkspace]);
+
+  const handleWaiterRequestAction = async (reqId, status) => {
+    try {
+      await api.patch(`/waiter-requests/${reqId}`, { status });
+      loadWorkspace();
+    } catch (err) {
+      setNotice(err.response?.data?.message || 'Could not update waiter request.');
+    }
+  };
+
+  const handleOrderStageUpdate = async (orderId, status) => {
+    try {
+      await api.patch(`/orders/${orderId}/status`, { status });
+      loadWorkspace();
+    } catch (err) {
+      setNotice(err.response?.data?.message || 'Could not update order status.');
+    }
+  };
 
   const handleTableStatus = async (tableId, status) => {
     try {
@@ -232,6 +271,15 @@ const WaiterDashboard = () => {
           {[
             { id: 'tables', label: 'Floor & Tables', icon: Users },
             { id: 'order', label: 'Take Order', icon: Plus },
+            {
+              id: 'requests',
+              label: `Calls (${
+                waiterRequests.filter((r) =>
+                  ['Pending', 'Accepted', 'Waiter Assigned', 'In Progress'].includes(r.status)
+                ).length
+              })`,
+              icon: Bell,
+            },
             { id: 'billing', label: 'Bills & Payments', icon: Receipt },
           ].map((item) => {
             const Icon = item.icon;
@@ -325,13 +373,35 @@ const WaiterDashboard = () => {
                       </p>
 
                       {tbl.currentOrder && (
-                        <div className="mt-3 p-2.5 rounded-xl bg-cream-100 border border-burgundy-700/10 text-xs">
+                        <div className="mt-3 p-2.5 rounded-xl bg-cream-100 border border-burgundy-700/10 text-xs space-y-1.5">
                           <p className="font-bold text-burgundy-700">
-                            {tbl.currentOrder.orderNumber} · ₹{tbl.currentOrder.subtotal}
+                            {tbl.currentOrder.orderNumber} · ₹{tbl.currentOrder.totalAmount || tbl.currentOrder.subtotal}
                           </p>
                           <p className="text-charcoal/70">
-                            Status: {tbl.currentOrder.status}
+                            Status: <strong>{tbl.currentOrder.status}</strong>
                           </p>
+                          {tbl.currentOrder.status === 'FOOD READY' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOrderStageUpdate(tbl.currentOrder._id, 'OUT FOR SERVING')
+                              }
+                              className="w-full py-1 rounded-lg bg-saffron-500 text-charcoal text-[11px] font-bold"
+                            >
+                              Mark Out for Serving
+                            </button>
+                          )}
+                          {tbl.currentOrder.status === 'OUT FOR SERVING' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOrderStageUpdate(tbl.currentOrder._id, 'SERVED')
+                              }
+                              className="w-full py-1 rounded-lg bg-fresh text-white text-[11px] font-bold"
+                            >
+                              Mark Served
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -526,7 +596,66 @@ const WaiterDashboard = () => {
           </div>
         )}
 
-        {/* TAB 3: BILLING & PAYMENTS */}
+        {/* TAB 3: WAITER ASSISTANCE CALLS */}
+        {tab === 'requests' && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold font-display">Customer Table Requests</h2>
+            {waiterRequests.length === 0 ? (
+              <div className="bg-white rounded-2xl p-8 text-center text-xs text-charcoal/60 border border-burgundy-700/10">
+                No customer waiter requests yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {waiterRequests.map((reqDoc) => {
+                  const active = ['Pending', 'Accepted', 'Waiter Assigned', 'In Progress'].includes(
+                    reqDoc.status
+                  );
+                  return (
+                    <div
+                      key={reqDoc._id}
+                      className={`bg-white rounded-2xl p-5 border shadow-card-soft space-y-3 ${
+                        active ? 'border-saffron-500' : 'border-burgundy-700/10 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="px-3 py-1 rounded-xl bg-burgundy-700 text-cream text-xs font-bold">
+                          Table {String(reqDoc.tableNumber).padStart(2, '0')}
+                        </span>
+                        <span className="text-xs font-bold text-saffron-700">{reqDoc.status}</span>
+                      </div>
+                      <p className="font-bold text-sm">{reqDoc.requestType}</p>
+                      {reqDoc.message && (
+                        <p className="text-xs text-charcoal/70">"{reqDoc.message}"</p>
+                      )}
+                      {active && (
+                        <div className="flex gap-2 pt-2 border-t border-cream-200">
+                          {reqDoc.status === 'Pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleWaiterRequestAction(reqDoc._id, 'Accepted')}
+                              className="flex-1 py-1.5 rounded-xl bg-saffron-500 text-charcoal text-xs font-bold"
+                            >
+                              Accept
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleWaiterRequestAction(reqDoc._id, 'Completed')}
+                            className="flex-1 py-1.5 rounded-xl bg-fresh text-white text-xs font-bold"
+                          >
+                            Mark Completed
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: BILLING & PAYMENTS */}
         {tab === 'billing' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 bg-white rounded-2xl p-5 border border-burgundy-700/10 space-y-4">

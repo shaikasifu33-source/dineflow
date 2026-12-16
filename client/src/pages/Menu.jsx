@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
+  Bell,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -16,17 +18,22 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Star,
   Trash2,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import api from '../services/api';
-import socket from '../utils/socket';
+import socket, { connectTableSocket } from '../utils/socket';
 import { resolveFoodImage } from '../utils/imageUrl';
+import CallWaiterModal from '../components/CallWaiterModal';
+
+const PAYMENT_METHODS = ['Pay at Counter', 'Cash', 'UPI', 'Card'];
 
 const Menu = () => {
   const { tableId } = useParams();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const rawTableParam = searchParams.get('table') || tableId || null;
 
@@ -35,12 +42,15 @@ const Menu = () => {
   const [loadingMenu, setLoadingMenu] = useState(true);
 
   const [validatedTable, setValidatedTable] = useState(null);
+  const [customerSessionId, setCustomerSessionId] = useState('');
   const [tableError, setTableError] = useState('');
   const [checkingTable, setCheckingTable] = useState(Boolean(rawTableParam));
 
   const initialCategory = searchParams.get('category') || 'All';
+  const initialSearch = searchParams.get('search') || '';
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [spotlightFilter, setSpotlightFilter] = useState('all'); // all | special | popular | recommended
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [dietFilter, setDietFilter] = useState('all'); // all | veg | nonveg
   const [sortBy, setSortBy] = useState('featured');
 
@@ -48,50 +58,77 @@ const Menu = () => {
   const [selectedCustomization, setSelectedCustomization] = useState('');
   const [dishNote, setDishNote] = useState('');
 
-  const [cart, setCart] = useState([]);
+  const cartStorageKey = rawTableParam
+    ? `dineflow_cart_${rawTableParam}`
+    : 'dineflow_cart_preview';
+
+  const [cart, setCart] = useState(() => {
+    try {
+      const saved = localStorage.getItem(cartStorageKey);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [orderNotes, setOrderNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('Pay at Counter');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderNotice, setOrderNotice] = useState('');
   const [orderError, setOrderError] = useState('');
 
-  const [activeOrderData, setActiveOrderData] = useState({ order: null, kots: [] });
+  const [sessionOrders, setSessionOrders] = useState([]);
+  const [waiterModalOpen, setWaiterModalOpen] = useState(false);
+  const [activeWaiterRequest, setActiveWaiterRequest] = useState(null);
 
-  // Fetch Categories & Dishes from MongoDB
+  // Sync cart changes to table-scoped localStorage
   useEffect(() => {
-    const loadMenu = async () => {
-      setLoadingMenu(true);
-      try {
-        const [catRes, menuRes] = await Promise.all([
-          api.get('/categories'),
-          api.get('/menu'),
-        ]);
-        setCategories(catRes.data?.data || []);
-        setDishes(menuRes.data?.data || []);
-      } catch (err) {
-        console.error('Failed to load menu from MongoDB', err);
-      } finally {
-        setLoadingMenu(false);
-      }
-    };
-    loadMenu();
-  }, []);
-
-  const fetchActiveTableOrder = useCallback(async (tableNum) => {
     try {
-      const res = await api.get(`/orders/table/${tableNum}`);
-      if (res.data?.data) {
-        setActiveOrderData(res.data.data);
-      }
+      localStorage.setItem(cartStorageKey, JSON.stringify(cart));
     } catch {
-      // Ignore if no active order
+      // Ignore storage quota issues
+    }
+  }, [cart, cartStorageKey]);
+
+  const loadMenu = useCallback(async () => {
+    try {
+      const [catRes, menuRes] = await Promise.all([
+        api.get('/categories'),
+        api.get('/menu'),
+      ]);
+      setCategories(catRes.data?.data || []);
+      setDishes(menuRes.data?.data || []);
+    } catch (err) {
+      console.error('Failed to load menu from MongoDB', err);
+    } finally {
+      setLoadingMenu(false);
     }
   }, []);
 
-  // Validate scanned QR table number against MongoDB & join Socket.IO table room
+  useEffect(() => {
+    loadMenu();
+    if (!socket.connected) socket.connect();
+    socket.on('menu:updated', loadMenu);
+    return () => {
+      socket.off('menu:updated', loadMenu);
+    };
+  }, [loadMenu]);
+
+  const fetchTableSessionOrders = useCallback(async (uniqueTableId) => {
+    try {
+      const res = await api.get(`/orders/session/${encodeURIComponent(uniqueTableId)}`);
+      setSessionOrders(res.data?.data?.orders || []);
+    } catch {
+      // Ignore if no orders yet
+    }
+  }, []);
+
+  // Validate scanned QR uniqueTableId against MongoDB & join Socket.IO table room
   useEffect(() => {
     if (!rawTableParam) {
       setValidatedTable(null);
+      setCustomerSessionId('');
       setTableError('');
       setCheckingTable(false);
       return;
@@ -101,18 +138,24 @@ const Menu = () => {
       setCheckingTable(true);
       setTableError('');
       try {
-        const res = await api.get(`/tables/verify/${Number(rawTableParam)}`);
+        const res = await api.get(`/tables/verify/${encodeURIComponent(rawTableParam)}`);
         const tbl = res.data?.data;
         setValidatedTable(tbl);
-        fetchActiveTableOrder(tbl.tableNumber);
-
-        socket.connect();
-        socket.emit('join:table', tbl.tableNumber);
+        if (tbl?.customerSessionId) {
+          setCustomerSessionId(tbl.customerSessionId);
+          sessionStorage.setItem(
+            `dineflow_session_${tbl.uniqueTableId}`,
+            tbl.customerSessionId
+          );
+        }
+        fetchTableSessionOrders(tbl.uniqueTableId);
+        connectTableSocket(tbl.uniqueTableId);
       } catch (err) {
         setValidatedTable(null);
+        setCustomerSessionId('');
         setTableError(
           err.response?.data?.message ||
-            `Table ${rawTableParam} could not be verified. Please scan a valid DineFlow table QR code.`
+            'Invalid or unrecognized table QR code. Please scan the official QR code placed on your dining table.'
         );
       } finally {
         setCheckingTable(false);
@@ -122,14 +165,16 @@ const Menu = () => {
     validateTable();
 
     const handleTableOrderUpdate = () => {
-      if (rawTableParam) fetchActiveTableOrder(Number(rawTableParam));
+      if (rawTableParam) fetchTableSessionOrders(rawTableParam);
     };
 
     socket.on('table:orderUpdated', handleTableOrderUpdate);
+    socket.on('order-status-updated', handleTableOrderUpdate);
     return () => {
       socket.off('table:orderUpdated', handleTableOrderUpdate);
+      socket.off('order-status-updated', handleTableOrderUpdate);
     };
-  }, [rawTableParam, fetchActiveTableOrder]);
+  }, [rawTableParam, fetchTableSessionOrders]);
 
   const categoryNames = useMemo(
     () => ['All', ...categories.map((c) => c.name)],
@@ -139,6 +184,11 @@ const Menu = () => {
   const filteredDishes = useMemo(() => {
     const list = dishes.filter((item) => {
       const catOk = selectedCategory === 'All' || item.categoryName === selectedCategory;
+      const spotlightOk =
+        spotlightFilter === 'all' ||
+        (spotlightFilter === 'special' && item.isTodaySpecial) ||
+        (spotlightFilter === 'popular' && item.isSignature) ||
+        (spotlightFilter === 'recommended' && item.isRecommended);
       const dietOk =
         dietFilter === 'all' ||
         (dietFilter === 'veg' && item.isVeg) ||
@@ -149,13 +199,16 @@ const Menu = () => {
         item.name.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
         item.categoryName.toLowerCase().includes(q);
-      return catOk && dietOk && searchOk;
+      return catOk && spotlightOk && dietOk && searchOk;
     });
 
     if (sortBy === 'price-asc') return [...list].sort((a, b) => a.price - b.price);
     if (sortBy === 'price-desc') return [...list].sort((a, b) => b.price - a.price);
+    if (sortBy === 'popular') {
+      return [...list].sort((a, b) => (b.orderCount || 0) - (a.orderCount || 0));
+    }
     return list;
-  }, [dishes, selectedCategory, dietFilter, searchQuery, sortBy]);
+  }, [dishes, selectedCategory, spotlightFilter, dietFilter, searchQuery, sortBy]);
 
   const addToCart = (dish, customization = '', note = '') => {
     if (!dish.isAvailable) return;
@@ -192,10 +245,17 @@ const Menu = () => {
     );
   };
 
+  const removeFromCart = (key) => {
+    setCart((prev) => prev.filter((entry) => entry.key !== key));
+  };
+
   const cartTotals = useMemo(() => {
     const count = cart.reduce((sum, item) => sum + item.qty, 0);
     const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-    return { count, subtotal };
+    const taxAmount = Math.round((subtotal * 5) / 100);
+    const serviceCharge = Math.round((subtotal * 5) / 100);
+    const finalTotal = subtotal + taxAmount + serviceCharge;
+    return { count, subtotal, taxAmount, serviceCharge, finalTotal };
   }, [cart]);
 
   const submitTableOrder = async (e) => {
@@ -211,7 +271,8 @@ const Menu = () => {
     setSubmittingOrder(true);
     try {
       const res = await api.post('/orders/qr', {
-        tableNumber: validatedTable.tableNumber,
+        uniqueTableId: validatedTable.uniqueTableId,
+        customerSessionId: customerSessionId || validatedTable.customerSessionId,
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           quantity: c.qty,
@@ -219,12 +280,22 @@ const Menu = () => {
           specialInstructions: c.note,
         })),
         specialInstructions: orderNotes.trim(),
+        paymentMethod,
       });
 
+      const createdOrder = res.data?.data?.order;
       setCart([]);
       setOrderNotes('');
+      setDrawerOpen(false);
       setOrderNotice(res.data?.message || 'Order sent to DineFlow Kitchen!');
-      await fetchActiveTableOrder(validatedTable.tableNumber);
+
+      if (createdOrder?._id) {
+        navigate(
+          `/track/${createdOrder._id}?table=${encodeURIComponent(validatedTable.uniqueTableId)}`
+        );
+      } else {
+        await fetchTableSessionOrders(validatedTable.uniqueTableId);
+      }
     } catch (err) {
       setOrderError(err.response?.data?.message || 'Could not submit order. Please try again.');
     } finally {
@@ -238,41 +309,57 @@ const Menu = () => {
     setDishNote('');
   };
 
+  const latestSessionOrder = sessionOrders[0] || null;
+
   return (
-    <div className="min-h-screen bg-cream text-charcoal pb-24">
+    <div className="min-h-screen bg-cream text-charcoal pb-28">
       {/* Sticky Restaurant Header */}
       <header className="sticky top-0 z-40 bg-charcoal-950 text-cream border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <Link
               to="/"
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-cream transition-colors"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-cream transition-colors shrink-0"
               aria-label="Back to DineFlow home"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-burgundy-700 to-saffron-500 flex items-center justify-center">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-burgundy-700 to-saffron-500 flex items-center justify-center shrink-0">
                 <UtensilsCrossed className="w-4 h-4 text-cream" />
               </div>
-              <div>
-                <h1 className="font-display font-bold text-lg leading-none">
+              <div className="min-w-0">
+                <h1 className="font-display font-bold text-base sm:text-lg leading-none truncate">
                   DINE<span className="text-gold-400">FLOW</span>
                 </h1>
-                <p className="text-[11px] text-cream/65 mt-0.5">QR Digital Dine-In Menu</p>
+                <p className="text-[11px] text-cream/65 mt-0.5 truncate">QR Digital Dine-In Menu</p>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {validatedTable ? (
-              <div
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-burgundy-700 border border-gold-400/40 text-xs font-bold text-gold-300"
-                title="Table locked via QR code scan"
-              >
-                <Lock className="w-3 h-3" />
-                <span>{validatedTable.label}</span>
-              </div>
+              <>
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-burgundy-700 border border-gold-400/40 text-xs font-bold text-gold-300"
+                  title="Table locked via unique QR code scan"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>{validatedTable.label}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setWaiterModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-gold-400/40 text-gold-300 text-xs font-bold transition-colors"
+                >
+                  <Bell className="w-3.5 h-3.5 text-saffron-400" />
+                  <span className="hidden sm:inline">
+                    {activeWaiterRequest ? `Waiter: ${activeWaiterRequest.status}` : 'Call Waiter'}
+                  </span>
+                  <span className="sm:hidden">Waiter</span>
+                </button>
+              </>
             ) : (
               <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 text-xs font-semibold text-cream/75">
                 <QrCode className="w-3.5 h-3.5 text-gold-400" />
@@ -280,10 +367,22 @@ const Menu = () => {
               </div>
             )}
 
+            {latestSessionOrder && validatedTable && (
+              <Link
+                to={`/track/${latestSessionOrder._id}?table=${encodeURIComponent(
+                  validatedTable.uniqueTableId
+                )}`}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fresh/20 border border-fresh/40 text-emerald-300 text-xs font-bold"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Track {latestSessionOrder.orderNumber}</span>
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-charcoal text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-charcoal text-xs font-bold transition-colors"
             >
               <ShoppingBag className="w-4 h-4" />
               <span>Cart ({cartTotals.count})</span>
@@ -311,27 +410,42 @@ const Menu = () => {
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-gold-300 inline-flex items-center gap-1.5">
                 <QrCode className="w-3.5 h-3.5" />
-                Verified via Table QR · {validatedTable.label} ({validatedTable.capacity} Seats)
+                Verified Table QR · {validatedTable.label} ({validatedTable.capacity} Seats)
               </p>
               <h2 className="text-xl sm:text-2xl font-bold font-display mt-1">
-                Order Directly to {validatedTable.label}
+                Dining at {validatedTable.label}
               </h2>
               <p className="text-xs text-cream/80 mt-1">
-                Your table number is locked automatically from the QR code. Add dishes anytime
-                during your visit—your order goes live to DineFlow Kitchen.
+                Your table is verified and locked automatically. Order dishes anytime or tap{' '}
+                <strong>Call Waiter</strong> for instant table assistance.
               </p>
             </div>
 
-            {activeOrderData.order && (
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
               <button
                 type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/20 border border-white/20 text-xs font-bold text-cream whitespace-nowrap self-start sm:self-auto"
+                onClick={() => setWaiterModalOpen(true)}
+                className="px-4 py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-charcoal text-xs font-bold inline-flex items-center gap-1.5 shadow-glow-amber"
               >
-                Active Order {activeOrderData.order.orderNumber} · ₹
-                {activeOrderData.order.subtotal} ({activeOrderData.order.status})
+                <Bell className="w-3.5 h-3.5" />
+                <span>
+                  {activeWaiterRequest
+                    ? `Waiter: ${activeWaiterRequest.status}`
+                    : '🔔 Call Waiter'}
+                </span>
               </button>
-            )}
+
+              {latestSessionOrder && (
+                <Link
+                  to={`/track/${latestSessionOrder._id}?table=${encodeURIComponent(
+                    validatedTable.uniqueTableId
+                  )}`}
+                  className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/20 border border-white/20 text-xs font-bold text-cream whitespace-nowrap"
+                >
+                  Track {latestSessionOrder.orderNumber} ({latestSessionOrder.status})
+                </Link>
+              )}
+            </div>
           </div>
         ) : (
           <div className="rounded-2xl bg-charcoal text-cream p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card-soft">
@@ -343,8 +457,8 @@ const Menu = () => {
                 Explore Our Authentic Indian Dishes
               </h2>
               <p className="text-xs text-cream/75 mt-1">
-                Visiting DineFlow? Scan the QR code placed on your dining table to unlock
-                tableside ordering for your seat.
+                Visiting DineFlow? Scan the unique QR code placed on your dining table to unlock
+                tableside ordering, live tracking, and Call Waiter service.
               </p>
             </div>
             <Link
@@ -372,7 +486,7 @@ const Menu = () => {
           </div>
         )}
 
-        {/* Search, Diet & Category Controls */}
+        {/* Search, Highlight Pills, Diet & Category Controls */}
         <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 shadow-card-soft space-y-3.5">
           <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
             <div className="relative flex-1">
@@ -381,7 +495,7 @@ const Menu = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Hyderabadi Biryani, Tandoori, Masala Dosa, Butter Chicken..."
+                placeholder="Search Chicken Biryani, Butter Naan, Paneer Tikka, Combos..."
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-cream-100 border border-burgundy-700/15 text-sm text-charcoal placeholder:text-charcoal/45 focus:outline-none focus:ring-2 focus:ring-burgundy-700"
               />
             </div>
@@ -416,13 +530,42 @@ const Menu = () => {
                 className="px-3 py-2 rounded-xl bg-cream-100 border border-burgundy-700/15 text-xs font-semibold text-charcoal focus:outline-none"
               >
                 <option value="featured">Sort: Recommended</option>
+                <option value="popular">Sort: Most Popular</option>
                 <option value="price-asc">Price: Low to High</option>
                 <option value="price-desc">Price: High to Low</option>
               </select>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 border-t border-cream-200">
+          {/* Spotlight Filters: Today's Specials, Popular, Recommended */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {[
+              { key: 'all', label: 'All Dishes', icon: UtensilsCrossed },
+              { key: 'special', label: "Today's Specials", icon: Sparkles },
+              { key: 'popular', label: 'Popular Dishes', icon: Flame },
+              { key: 'recommended', label: 'Chef Recommended', icon: Award },
+            ].map((pill) => {
+              const Icon = pill.icon;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setSpotlightFilter(pill.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    spotlightFilter === pill.key
+                      ? 'bg-saffron-500 text-charcoal shadow-sm'
+                      : 'bg-cream-100 text-charcoal/75 hover:bg-cream-200'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{pill.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Category Strip */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-2 border-t border-cream-200">
             {categoryNames.map((cat) => (
               <button
                 key={cat}
@@ -489,7 +632,12 @@ const Menu = () => {
                           {dish.categoryName}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          {dish.isSignature && (
+                          {dish.isTodaySpecial && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-saffron-500 text-charcoal">
+                              <Star className="w-3 h-3" /> Special
+                            </span>
+                          )}
+                          {dish.isSignature && !dish.isTodaySpecial && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-gold-400 text-charcoal">
                               <Flame className="w-3 h-3" /> Popular
                             </span>
@@ -566,13 +714,24 @@ const Menu = () => {
         )}
       </main>
 
-      {/* Sticky Bottom Cart Bar */}
+      {/* Sticky Bottom Cart Bar (only appears when items are in cart so menu cards stay unobstructed) */}
       {cartTotals.count > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 z-30 max-w-2xl mx-auto">
+        <div className="fixed bottom-4 left-4 right-4 z-30 max-w-2xl mx-auto flex items-center gap-2.5">
+          {validatedTable && (
+            <button
+              type="button"
+              onClick={() => setWaiterModalOpen(true)}
+              className="rounded-2xl bg-burgundy-700 hover:bg-burgundy-800 text-cream px-4 py-3.5 shadow-2xl border border-gold-400/35 flex items-center gap-2 text-xs font-bold shrink-0"
+            >
+              <Bell className="w-4 h-4 text-gold-300" />
+              <span className="hidden sm:inline">Call Waiter</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="w-full rounded-2xl bg-charcoal text-cream px-5 py-3.5 shadow-2xl border border-gold-400/35 flex items-center justify-between"
+            className="flex-1 rounded-2xl bg-charcoal text-cream px-5 py-3.5 shadow-2xl border border-gold-400/35 flex items-center justify-between"
           >
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-saffron-500 text-charcoal flex items-center justify-center font-extrabold text-sm">
@@ -582,11 +741,11 @@ const Menu = () => {
                 <p className="text-xs text-gold-300 font-semibold">
                   {validatedTable ? validatedTable.label : 'Menu Cart'}
                 </p>
-                <p className="text-sm font-bold">Subtotal ₹{cartTotals.subtotal}</p>
+                <p className="text-sm font-bold">Total ₹{cartTotals.finalTotal}</p>
               </div>
             </div>
             <span className="px-4 py-2 rounded-xl bg-saffron-500 text-charcoal text-xs font-bold">
-              {validatedTable ? 'Review & Send Order' : 'View Cart'}
+              {validatedTable ? 'Review & Order' : 'View Cart'}
             </span>
           </button>
         </div>
@@ -688,7 +847,7 @@ const Menu = () => {
         </div>
       )}
 
-      {/* Table Order & Live Kitchen Tracker Drawer */}
+      {/* Table Order & Cart Drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
           <div className="bg-cream w-full max-w-md h-full flex flex-col shadow-2xl">
@@ -697,7 +856,7 @@ const Menu = () => {
                 <p className="text-xs text-gold-300 font-bold uppercase tracking-wider">
                   {validatedTable ? `DineFlow · ${validatedTable.label}` : 'DineFlow Menu Cart'}
                 </p>
-                <h3 className="text-lg font-bold font-display">Your Table Order</h3>
+                <h3 className="text-lg font-bold font-display">Your Order Summary</h3>
               </div>
               <button
                 type="button"
@@ -711,7 +870,7 @@ const Menu = () => {
             <div className="flex-1 overflow-y-auto p-5 space-y-6">
               <form onSubmit={submitTableOrder} className="space-y-4">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
-                  Items in Cart
+                  Selected Items
                 </h4>
 
                 {orderError && (
@@ -770,13 +929,21 @@ const Menu = () => {
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => removeFromCart(entry.key)}
+                            className="w-7 h-7 rounded-lg bg-burgundy-700/10 text-burgundy-700 flex items-center justify-center ml-0.5"
+                            title="Remove item"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     ))}
 
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-1">
-                        Special Instructions for Kitchen
+                        Special Cooking Instructions
                       </label>
                       <textarea
                         rows={2}
@@ -787,9 +954,47 @@ const Menu = () => {
                       />
                     </div>
 
-                    <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 flex items-center justify-between text-sm font-bold">
-                      <span>Subtotal</span>
-                      <span className="text-burgundy-700 text-lg">₹{cartTotals.subtotal}</span>
+                    {/* Payment Method Selection */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-1.5">
+                        Payment Preference
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {PAYMENT_METHODS.map((method) => (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => setPaymentMethod(method)}
+                            className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                              paymentMethod === method
+                                ? 'bg-burgundy-700 text-cream border-burgundy-700'
+                                : 'bg-white text-charcoal border-burgundy-700/15'
+                            }`}
+                          >
+                            {method}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Full Bill Breakdown */}
+                    <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 space-y-1.5 text-xs">
+                      <div className="flex justify-between text-charcoal/75">
+                        <span>Subtotal</span>
+                        <span>₹{cartTotals.subtotal}</span>
+                      </div>
+                      <div className="flex justify-between text-charcoal/75">
+                        <span>GST (5%)</span>
+                        <span>₹{cartTotals.taxAmount}</span>
+                      </div>
+                      <div className="flex justify-between text-charcoal/75">
+                        <span>Service Charge (5%)</span>
+                        <span>₹{cartTotals.serviceCharge}</span>
+                      </div>
+                      <div className="flex justify-between text-base font-extrabold text-burgundy-700 pt-2 border-t border-cream-200">
+                        <span>Final Total</span>
+                        <span>₹{cartTotals.finalTotal}</span>
+                      </div>
                     </div>
 
                     {validatedTable ? (
@@ -801,61 +1006,66 @@ const Menu = () => {
                         <ChefHat className="w-4 h-4" />
                         <span>
                           {submittingOrder
-                            ? 'Sending to Kitchen...'
-                            : `Submit Order for ${validatedTable.label}`}
+                            ? 'Confirming Order...'
+                            : `Confirm & Place Order · ₹${cartTotals.finalTotal}`}
                         </span>
                       </button>
                     ) : (
                       <div className="p-3.5 rounded-xl bg-saffron-500/15 border border-saffron-500/35 text-xs text-charcoal font-medium text-center">
-                        Please scan your dining table’s QR code (e.g., <code className="font-bold">/menu?table=5</code>) to submit an order to the kitchen.
+                        Please scan your dining table’s unique QR code to place an order.
                       </div>
                     )}
                   </div>
                 )}
               </form>
 
-              {/* Active MongoDB Order & Live KOT Progress for This Table */}
-              {activeOrderData.order && (
+              {/* Session Orders Quick List */}
+              {sessionOrders.length > 0 && validatedTable && (
                 <div className="space-y-3 pt-4 border-t border-burgundy-700/15">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
-                      Live Table Order ({activeOrderData.order.orderNumber})
-                    </h4>
-                    <span className="text-xs font-extrabold text-burgundy-700">
-                      Total: ₹{activeOrderData.order.subtotal}
-                    </span>
-                  </div>
-
-                  {activeOrderData.kots.map((kot) => (
-                    <div
-                      key={kot._id}
-                      className="bg-white rounded-2xl p-4 border border-burgundy-700/10 space-y-2"
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
+                    Orders Placed in This Session
+                  </h4>
+                  {sessionOrders.map((ord) => (
+                    <Link
+                      key={ord._id}
+                      to={`/track/${ord._id}?table=${encodeURIComponent(
+                        validatedTable.uniqueTableId
+                      )}`}
+                      onClick={() => setDrawerOpen(false)}
+                      className="block bg-white rounded-2xl p-3.5 border border-burgundy-700/10 hover:border-burgundy-700 transition-all"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-burgundy-700">
-                          {kot.kotNumber}
+                          {ord.orderNumber}
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gold-400/25 text-charcoal">
-                          <Sparkles className="w-3 h-3 text-saffron-600" />
-                          {kot.status}
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-saffron-500/20 text-saffron-700">
+                          {ord.status}
                         </span>
                       </div>
-                      <ul className="space-y-1 text-xs text-charcoal/80">
-                        {kot.items.map((it, idx) => (
-                          <li key={idx} className="flex justify-between">
-                            <span>
-                              {it.quantity}× {it.name}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                      <p className="text-xs text-charcoal/75 mt-1">
+                        {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                      </p>
+                      <div className="flex items-center justify-between text-[11px] font-bold mt-2 text-charcoal">
+                        <span>₹{ord.totalAmount}</span>
+                        <span className="text-burgundy-700 underline">Track Live →</span>
+                      </div>
+                    </Link>
                   ))}
                 </div>
               )}
             </div>
           </div>
         </div>
+      )}
+
+      {validatedTable && (
+        <CallWaiterModal
+          isOpen={waiterModalOpen}
+          onClose={() => setWaiterModalOpen(false)}
+          validatedTable={validatedTable}
+          customerSessionId={customerSessionId}
+          onActiveRequestChange={setActiveWaiterRequest}
+        />
       )}
     </div>
   );

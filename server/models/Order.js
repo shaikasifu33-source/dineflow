@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ORDER_STATUSES } from '../utils/orderStatus.js';
 
 const OrderItemSchema = new mongoose.Schema(
   {
@@ -37,6 +38,29 @@ const OrderItemSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const StatusHistorySchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ORDER_STATUSES,
+      required: true,
+    },
+    message: {
+      type: String,
+      default: '',
+    },
+    updatedBy: {
+      type: String,
+      default: 'System',
+    },
+    timestamp: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const OrderSchema = new mongoose.Schema(
   {
     orderNumber: {
@@ -54,6 +78,16 @@ const OrderSchema = new mongoose.Schema(
     tableNumber: {
       type: Number,
       required: true,
+      index: true,
+    },
+    uniqueTableId: {
+      type: String,
+      default: '',
+      index: true,
+    },
+    customerSessionId: {
+      type: String,
+      default: '',
       index: true,
     },
     customer: {
@@ -80,9 +114,59 @@ const OrderSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    taxRate: {
+      type: Number,
+      default: 5,
+    },
+    taxAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    serviceChargeRate: {
+      type: Number,
+      default: 5,
+    },
+    serviceCharge: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    orderDate: {
+      type: String,
+      default: '',
+    },
+    orderTime: {
+      type: String,
+      default: '',
+    },
     status: {
       type: String,
-      enum: ['Pending', 'Preparing', 'Ready', 'Served', 'Billed', 'Completed', 'Cancelled'],
+      enum: ORDER_STATUSES,
+      default: 'ORDER PLACED',
+      index: true,
+    },
+    statusHistory: {
+      type: [StatusHistorySchema],
+      default: [],
+    },
+    latestStatusAt: {
+      type: Date,
+      default: Date.now,
+    },
+    paymentMethod: {
+      type: String,
+      enum: ['Pay at Counter', 'Cash', 'Card', 'UPI'],
+      default: 'Pay at Counter',
+    },
+    paymentStatus: {
+      type: String,
+      enum: ['Pending', 'Paid', 'Failed', 'Refunded'],
       default: 'Pending',
       index: true,
     },

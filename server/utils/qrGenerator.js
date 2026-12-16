@@ -1,18 +1,35 @@
+import crypto from 'crypto';
 import QRCode from 'qrcode';
 
 /**
- * Generates a unique QR code PNG Data URL for a specific restaurant table.
- * In production, set PUBLIC_CLIENT_URL to the deployed restaurant domain
- * (e.g. https://dineflow.in) instead of localhost.
+ * Generates an unpredictable, URL-safe unique table identifier.
+ * Example: tbl-01-9f3a8c2d1e4b
  */
-export const generateTableQR = async (tableNumber, version = 1) => {
+export const createUniqueTableId = (tableNumber) => {
+  const padded = String(tableNumber).padStart(2, '0');
+  const randomHex = crypto.randomBytes(6).toString('hex');
+  return `tbl-${padded}-${randomHex}`;
+};
+
+/**
+ * Generates a unique dining session ID for an active table occupancy.
+ */
+export const createTableSessionId = () => {
+  return `sess-${crypto.randomBytes(8).toString('hex')}`;
+};
+
+/**
+ * Generates a unique QR code PNG Data URL for a specific restaurant table
+ * using its unpredictable uniqueTableId.
+ */
+export const generateTableQR = async (uniqueTableId, version = 1) => {
   const baseUrl = (
     process.env.PUBLIC_CLIENT_URL ||
     process.env.CLIENT_URL ||
     'http://localhost:5173'
   ).replace(/\/+$/, '');
 
-  const qrTargetUrl = `${baseUrl}/menu?table=${tableNumber}`;
+  const qrTargetUrl = `${baseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
 
   const qrCodeDataUrl = await QRCode.toDataURL(qrTargetUrl, {
     width: 480,
@@ -25,6 +42,7 @@ export const generateTableQR = async (tableNumber, version = 1) => {
   });
 
   return {
+    uniqueTableId,
     qrTargetUrl,
     qrCodeDataUrl,
     qrVersion: version,

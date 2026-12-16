@@ -5,20 +5,23 @@ import Category from '../models/Category.js';
 import MenuItem from '../models/MenuItem.js';
 import Table from '../models/Table.js';
 import Inventory from '../models/Inventory.js';
-import { generateTableQR } from './qrGenerator.js';
+import { createUniqueTableId, generateTableQR } from './qrGenerator.js';
 
 dotenv.config();
 
 const CATEGORIES_SEED = [
   { name: 'Biryani', slug: 'biryani', displayOrder: 1, description: 'Slow-cooked saffron dum biryanis sealed in copper handis.' },
-  { name: 'Tandoori', slug: 'tandoori', displayOrder: 2, description: 'Charcoal clay-oven kebabs, tikkas, and artisan naans.' },
-  { name: 'South Indian', slug: 'south-indian', displayOrder: 3, description: 'Crisp dosas, steamed idlis, vadas, and traditional Andhra meals.' },
-  { name: 'North Indian', slug: 'north-indian', displayOrder: 4, description: 'Velvety makhani curries, slow-simmered dals, and royal gravies.' },
-  { name: 'Starters', slug: 'starters', displayOrder: 5, description: 'Crispy coastal, Hyderabadi, and spiced appetizers.' },
-  { name: 'Chinese', slug: 'chinese', displayOrder: 6, description: 'Fiery wok-tossed Indo-Chinese fried rice, noodles, and starters.' },
-  { name: 'Pizza and Burgers', slug: 'pizza-and-burgers', displayOrder: 7, description: 'Stone-baked fusion pizzas and crispy brioche burgers.' },
-  { name: 'Desserts', slug: 'desserts', displayOrder: 8, description: 'Classic Indian sweets, saffron puddings, and warm gulab jamun.' },
-  { name: 'Beverages', slug: 'beverages', displayOrder: 9, description: 'Creamy lassis, masala chai, filter coffee, and sparkling coolers.' },
+  { name: 'Starters', slug: 'starters', displayOrder: 2, description: 'Crispy coastal, Hyderabadi, and spiced appetizers.' },
+  { name: 'Main Course', slug: 'main-course', displayOrder: 3, description: 'Royal Indian curries, rich makhani gravies, and signature platters.' },
+  { name: 'Chinese', slug: 'chinese', displayOrder: 4, description: 'Fiery wok-tossed Indo-Chinese fried rice, noodles, and starters.' },
+  { name: 'Indian Breads', slug: 'indian-breads', displayOrder: 5, description: 'Hand-stretched clay-oven butter naan, garlic naan, and tandoori rotis.' },
+  { name: 'Desserts', slug: 'desserts', displayOrder: 6, description: 'Classic Indian sweets, saffron puddings, and warm gulab jamun.' },
+  { name: 'Beverages', slug: 'beverages', displayOrder: 7, description: 'Creamy lassis, masala chai, filter coffee, and sparkling coolers.' },
+  { name: 'Special Combos', slug: 'special-combos', displayOrder: 8, description: 'Value-packed royal feasts combining biryanis, kebabs, breads, and coolers.' },
+  { name: 'Tandoori', slug: 'tandoori', displayOrder: 9, description: 'Charcoal clay-oven kebabs, tikkas, and grilled platters.' },
+  { name: 'South Indian', slug: 'south-indian', displayOrder: 10, description: 'Crisp dosas, steamed idlis, vadas, and traditional Andhra meals.' },
+  { name: 'North Indian', slug: 'north-indian', displayOrder: 11, description: 'Velvety makhani curries, slow-simmered dals, and royal gravies.' },
+  { name: 'Pizza and Burgers', slug: 'pizza-and-burgers', displayOrder: 12, description: 'Stone-baked fusion pizzas and crispy brioche burgers.' },
 ];
 
 const MENU_SEED = [
@@ -416,6 +419,97 @@ const MENU_SEED = [
     image: '/images/menu/masala-chai.jpg',
     description: 'Brewed Assam tea simmered with crushed ginger, green cardamom, cloves, and milk.',
   },
+
+  // 10. Indian Breads
+  {
+    name: 'Butter Naan',
+    categoryName: 'Indian Breads',
+    price: 65,
+    isVeg: true,
+    prepTime: '6 min',
+    spiceLevel: 'Mild',
+    isSignature: true,
+    isRecommended: true,
+    image: '/images/menu/garlic-naan.jpg',
+    description: 'Pillow-soft clay-oven leavened flatbread brushed generously with melted cultured butter.',
+  },
+  {
+    name: 'Roasted Garlic Butter Naan',
+    categoryName: 'Indian Breads',
+    price: 85,
+    isVeg: true,
+    prepTime: '7 min',
+    spiceLevel: 'Mild',
+    isRecommended: true,
+    image: '/images/menu/garlic-naan.jpg',
+    description: 'Charcoal-blistered naan topped with golden roasted garlic, fresh coriander, and ghee.',
+  },
+
+  // 11. Main Course
+  {
+    name: 'Royal Butter Chicken Curry',
+    categoryName: 'Main Course',
+    price: 360,
+    isVeg: false,
+    prepTime: '18 min',
+    spiceLevel: 'Mild',
+    isSignature: true,
+    isRecommended: true,
+    isTodaySpecial: true,
+    image: '/images/menu/butter-chicken.jpg',
+    description: 'Char-grilled boneless chicken tikka simmered in silky tomato-butter fenugreek gravy.',
+  },
+  {
+    name: 'Shahi Paneer Butter Masala',
+    categoryName: 'Main Course',
+    price: 310,
+    isVeg: true,
+    prepTime: '15 min',
+    spiceLevel: 'Mild',
+    isSignature: true,
+    isRecommended: true,
+    image: '/images/menu/paneer-butter-masala.jpg',
+    description: 'Fresh malai paneer simmered in rich cashew-tomato makhani sauce finished with cream.',
+  },
+
+  // 12. Special Combos
+  {
+    name: 'Nizami Biryani & Chicken 65 Combo',
+    categoryName: 'Special Combos',
+    price: 499,
+    isVeg: false,
+    prepTime: '22 min',
+    spiceLevel: 'Medium',
+    isSignature: true,
+    isRecommended: true,
+    isTodaySpecial: true,
+    image: '/images/menu/hyderabadi-chicken-biryani.jpg',
+    description: 'Full Hyderabadi Chicken Dum Biryani paired with Chicken 65 starter, mirchi salan, raita, and Fresh Lime Soda.',
+  },
+  {
+    name: 'Tandoori Feast & Butter Naan Combo',
+    categoryName: 'Special Combos',
+    price: 460,
+    isVeg: false,
+    prepTime: '20 min',
+    spiceLevel: 'Medium',
+    isSignature: true,
+    isTodaySpecial: true,
+    image: '/images/menu/tandoori-chicken.jpg',
+    description: 'Half Tandoori Chicken served with 2 Butter Naans, Dal Makhani bowl, mint chutney, and Gulab Jamun.',
+  },
+  {
+    name: 'Royal Veg Paneer & Naan Combo',
+    categoryName: 'Special Combos',
+    price: 420,
+    isVeg: true,
+    prepTime: '18 min',
+    spiceLevel: 'Mild',
+    isRecommended: true,
+    isTodaySpecial: true,
+    image: '/images/menu/paneer-tikka.jpg',
+    description: 'Paneer Tikka platter with Paneer Butter Masala, 2 Garlic Naans, and chilled Mango Lassi.',
+  },
 ];
 
 const INVENTORY_SEED = [
@@ -454,23 +548,40 @@ export const seedDatabase = async () => {
     categoryMap[cat.name] = doc._id;
   }
 
-  // 3. Seed Menu Items
+  // 3. Seed Menu Items (and flag curated specials/recommendations)
+  const todaySpecialNames = new Set([
+    'Hyderabadi Chicken Dum Biryani',
+    'Tandoori Chicken',
+    'Chicken 65',
+    'Paneer Tikka',
+    'Nizami Biryani & Chicken 65 Combo',
+    'Tandoori Feast & Butter Naan Combo',
+    'Royal Butter Chicken Curry',
+  ]);
+
   for (const item of MENU_SEED) {
     const existing = await MenuItem.findOne({ name: item.name });
     if (!existing) {
       await MenuItem.create({
         ...item,
+        isRecommended: item.isRecommended ?? Boolean(item.isSignature),
+        isTodaySpecial: item.isTodaySpecial ?? todaySpecialNames.has(item.name),
         category: categoryMap[item.categoryName],
       });
+    } else if (!existing.isTodaySpecial && todaySpecialNames.has(item.name)) {
+      existing.isTodaySpecial = true;
+      existing.isRecommended = true;
+      await existing.save();
     }
   }
 
-  // 4. Seed 8 Tables with Dynamic QR Codes
+  // 4. Seed 8 Tables with Unpredictable Unique QR Codes (and backfill legacy tables)
   const capacities = [2, 4, 4, 4, 6, 6, 8, 4];
   for (let i = 1; i <= 8; i += 1) {
     const existing = await Table.findOne({ tableNumber: i });
     if (!existing) {
-      const qr = await generateTableQR(i, 1);
+      const uniqueTableId = createUniqueTableId(i);
+      const qr = await generateTableQR(uniqueTableId, 1);
       await Table.create({
         tableNumber: i,
         label: `Table ${String(i).padStart(2, '0')}`,
@@ -478,7 +589,29 @@ export const seedDatabase = async () => {
         status: 'Available',
         ...qr,
       });
+    } else if (!existing.uniqueTableId || existing.qrTargetUrl?.endsWith(`table=${i}`)) {
+      const uniqueTableId = existing.uniqueTableId || createUniqueTableId(i);
+      const qr = await generateTableQR(uniqueTableId, existing.qrVersion || 1);
+      existing.uniqueTableId = qr.uniqueTableId;
+      existing.qrTargetUrl = qr.qrTargetUrl;
+      existing.qrCodeDataUrl = qr.qrCodeDataUrl;
+      existing.qrGeneratedAt = qr.qrGeneratedAt;
+      await existing.save();
     }
+  }
+
+  // Backfill any other custom tables that lack uniqueTableId
+  const legacyTables = await Table.find({
+    $or: [{ uniqueTableId: { $exists: false } }, { uniqueTableId: '' }, { uniqueTableId: null }],
+  });
+  for (const tbl of legacyTables) {
+    const uniqueTableId = createUniqueTableId(tbl.tableNumber);
+    const qr = await generateTableQR(uniqueTableId, tbl.qrVersion || 1);
+    tbl.uniqueTableId = qr.uniqueTableId;
+    tbl.qrTargetUrl = qr.qrTargetUrl;
+    tbl.qrCodeDataUrl = qr.qrCodeDataUrl;
+    tbl.qrGeneratedAt = qr.qrGeneratedAt;
+    await tbl.save();
   }
 
   // 5. Seed Inventory

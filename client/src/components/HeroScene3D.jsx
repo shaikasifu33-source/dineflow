@@ -1,6 +1,8 @@
 import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Float, Sparkles, useTexture } from '@react-three/drei';
+import { motion } from 'framer-motion';
+import gsap from 'gsap';
 import * as THREE from 'three';
 
 class SceneErrorBoundary extends Component {
@@ -22,54 +24,158 @@ class SceneErrorBoundary extends Component {
 }
 
 /**
- * Animated translucent 3D steam plumes rising smoothly from the hot Dum Biryani handi.
+ * Generates a radial alpha mask texture so the dark studio background of the
+ * photorealistic Chicken Dum Biryani feathers seamlessly into the hero mesh
+ * with zero rectangular borders while keeping the entire copper handi uncropped.
  */
-const SteamPlumes = () => {
-  const puffsRef = useRef([]);
-  const seeds = useMemo(
+const createRadialFeatherAlphaMap = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(256, 268, 155, 256, 256, 252);
+  grad.addColorStop(0, '#FFFFFF');
+  grad.addColorStop(0.68, '#FFFFFF');
+  grad.addColorStop(0.86, '#999999');
+  grad.addColorStop(1, '#000000');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+};
+
+/**
+ * Generates a soft radial steam puff texture for natural rising aroma wisps.
+ */
+const createSoftSteamTexture = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 247, 236, 0.34)');
+  grad.addColorStop(0.5, 'rgba(255, 232, 204, 0.12)');
+  grad.addColorStop(1, 'rgba(255, 247, 236, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+};
+
+/**
+ * Generates a soft warm glow / shadow sprite behind the bowl for 3D depth.
+ */
+const createWarmAmbientTexture = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 128, 18, 128, 128, 124);
+  grad.addColorStop(0, 'rgba(255, 164, 91, 0.34)');
+  grad.addColorStop(0.55, 'rgba(100, 30, 53, 0.16)');
+  grad.addColorStop(1, 'rgba(20, 16, 18, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+};
+
+/**
+ * Subtle rising aroma steam wisps above the hot Chicken Dum Biryani.
+ */
+const BiryaniSteamWisps = () => {
+  const spritesRef = useRef([]);
+  const steamTexture = useMemo(() => createSoftSteamTexture(), []);
+
+  useEffect(() => () => steamTexture.dispose(), [steamTexture]);
+
+  const plumes = useMemo(
     () => [
-      { x: -0.35, z: 0.15, speed: 0.42, offset: 0.0, scale: 0.28 },
-      { x: 0.25, z: -0.2, speed: 0.36, offset: 0.3, scale: 0.32 },
-      { x: 0.0, z: 0.3, speed: 0.48, offset: 0.6, scale: 0.24 },
-      { x: -0.15, z: -0.25, speed: 0.4, offset: 0.85, scale: 0.3 },
-      { x: 0.38, z: 0.18, speed: 0.34, offset: 1.1, scale: 0.26 },
+      { x: -0.32, y: 0.45, z: 0.25, speed: 0.22, offset: 0.0, scale: 0.95 },
+      { x: 0.18, y: 0.52, z: 0.28, speed: 0.19, offset: 0.36, scale: 1.05 },
+      { x: -0.04, y: 0.48, z: 0.32, speed: 0.24, offset: 0.72, scale: 0.88 },
     ],
     []
   );
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    puffsRef.current.forEach((mesh, idx) => {
-      if (!mesh) return;
-      const cfg = seeds[idx];
-      const cycle = ((t * cfg.speed + cfg.offset) % 1);
-      mesh.position.y = 0.2 + cycle * 1.9;
-      mesh.position.x = cfg.x + Math.sin(t * 1.4 + idx) * 0.16;
-      mesh.position.z = cfg.z + Math.cos(t * 1.2 + idx) * 0.12;
-      const s = cfg.scale * (0.7 + cycle * 1.15);
-      mesh.scale.set(s, s * 1.25, s);
-      if (mesh.material) {
-        mesh.material.opacity = Math.sin(cycle * Math.PI) * 0.19;
-      }
+    spritesRef.current.forEach((sprite, idx) => {
+      if (!sprite) return;
+      const cfg = plumes[idx];
+      const cycle = (t * cfg.speed + cfg.offset) % 1;
+      sprite.position.y = cfg.y + cycle * 1.15;
+      sprite.position.x = cfg.x + Math.sin(t * 0.95 + idx * 1.6) * 0.12;
+      sprite.position.z = cfg.z;
+      const s = cfg.scale * (0.7 + cycle * 0.8);
+      sprite.scale.set(s, s * 1.15, 1);
+      sprite.material.opacity = Math.sin(cycle * Math.PI) * 0.24;
     });
   });
 
   return (
     <group>
-      {seeds.map((_, idx) => (
-        <mesh
+      {plumes.map((_, idx) => (
+        <sprite
           key={idx}
           ref={(el) => {
-            puffsRef.current[idx] = el;
+            spritesRef.current[idx] = el;
           }}
         >
-          <sphereGeometry args={[1, 18, 18]} />
+          <spriteMaterial map={steamTexture} transparent opacity={0.18} depthWrite={false} />
+        </sprite>
+      ))}
+    </group>
+  );
+};
+
+/**
+ * Subtle floating spice & saffron motes orbiting gently in 3D space around the biryani.
+ */
+const FloatingSpiceParticles = ({ pointer }) => {
+  const groupRef = useRef();
+
+  const particles = useMemo(
+    () => [
+      { pos: [-1.85, 0.72, 0.55], size: 0.036, color: '#FFC857', speed: 1.1 },
+      { pos: [1.82, 0.58, 0.45], size: 0.032, color: '#FF8738', speed: 0.9 },
+      { pos: [-1.62, -0.82, 0.65], size: 0.03, color: '#86EFAC', speed: 1.25 },
+      { pos: [1.68, -0.76, 0.55], size: 0.038, color: '#FFC857', speed: 1.0 },
+      { pos: [0.25, 1.65, 0.35], size: 0.028, color: '#FF8738', speed: 1.3 },
+      { pos: [-0.95, 1.48, 0.4], size: 0.03, color: '#FFC857', speed: 0.85 },
+      { pos: [1.15, 1.32, 0.48], size: 0.026, color: '#FDE68A', speed: 1.15 },
+    ],
+    []
+  );
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    if (!groupRef.current) return;
+    groupRef.current.rotation.y = (pointer.x || 0) * 0.14 + Math.sin(t * 0.25) * 0.06;
+    groupRef.current.rotation.x = -(pointer.y || 0) * 0.08;
+    groupRef.current.children.forEach((mesh, idx) => {
+      const cfg = particles[idx];
+      if (!cfg) return;
+      mesh.position.y = cfg.pos[1] + Math.sin(t * cfg.speed + idx) * 0.1;
+      mesh.rotation.x = t * 0.4;
+      mesh.rotation.y = t * 0.5;
+    });
+  });
+
+  return (
+    <group ref={groupRef}>
+      {particles.map((p, idx) => (
+        <mesh key={idx} position={p.pos}>
+          <icosahedronGeometry args={[p.size, 0]} />
           <meshStandardMaterial
-            color="#FFF7EC"
-            transparent
-            opacity={0.14}
-            depthWrite={false}
-            roughness={1}
+            color={p.color}
+            emissive={p.color}
+            emissiveIntensity={0.45}
+            roughness={0.35}
+            metalness={0.3}
           />
         </mesh>
       ))}
@@ -78,117 +184,108 @@ const SteamPlumes = () => {
 };
 
 /**
- * 3D Copper & Gold Handi Bowl filled with textured Hyderabadi Chicken Dum Biryani + floating spices.
+ * Main Photorealistic 3D Hyderabadi Chicken Dum Biryani Stage.
+ * Uses high-resolution studio photography with radial feathering, smooth slow rotation,
+ * mouse-driven 3D parallax tilt, studio rim lighting, and rising aroma steam.
  */
-const BiryaniHandi3D = ({ pointer }) => {
-  const groupRef = useRef();
-  const spiceOrbitRef = useRef();
+const ChickenBiryani3DStage = ({ pointer }) => {
+  const pivotRef = useRef();
+  const bowlPlaneRef = useRef();
+  const { gl } = useThree();
 
   const biryaniTexture = useTexture('/images/menu/hero-biryani.jpg');
-  biryaniTexture.colorSpace = THREE.SRGBColorSpace;
-  biryaniTexture.center.set(0.5, 0.5);
+  const alphaMap = useMemo(() => createRadialFeatherAlphaMap(), []);
+  const glowTexture = useMemo(() => createWarmAmbientTexture(), []);
 
-  useFrame((state, delta) => {
+  useEffect(() => {
+    biryaniTexture.colorSpace = THREE.SRGBColorSpace;
+    biryaniTexture.anisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy());
+    biryaniTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    biryaniTexture.magFilter = THREE.LinearFilter;
+    biryaniTexture.needsUpdate = true;
+
+    return () => {
+      alphaMap.dispose();
+      glowTexture.dispose();
+    };
+  }, [biryaniTexture, alphaMap, glowTexture, gl]);
+
+  useFrame((state) => {
     const t = state.clock.elapsedTime;
-    if (groupRef.current) {
-      groupRef.current.rotation.y += delta * 0.24;
-      const targetX = 0.28 + (pointer.y || 0) * 0.16;
-      const targetZ = -(pointer.x || 0) * 0.15;
-      groupRef.current.rotation.x += (targetX - groupRef.current.rotation.x) * 0.06;
-      groupRef.current.rotation.z += (targetZ - groupRef.current.rotation.z) * 0.06;
+    if (pivotRef.current) {
+      // Smooth mouse-controlled 3D perspective tilt + gentle slow organic rotation
+      const targetRotY = (pointer.x || 0) * 0.24 + Math.sin(t * 0.35) * 0.09;
+      const targetRotX = -(pointer.y || 0) * 0.16 + Math.cos(t * 0.4) * 0.04;
+      pivotRef.current.rotation.y += (targetRotY - pivotRef.current.rotation.y) * 0.06;
+      pivotRef.current.rotation.x += (targetRotX - pivotRef.current.rotation.x) * 0.06;
     }
-    if (spiceOrbitRef.current) {
-      spiceOrbitRef.current.rotation.y = -t * 0.38;
+    if (bowlPlaneRef.current) {
+      // Subtle slow rotational drift on Z for living culinary presentation without cropping
+      bowlPlaneRef.current.rotation.z = Math.sin(t * 0.28) * 0.045;
     }
   });
 
   return (
-    <Float speed={1.7} rotationIntensity={0.18} floatIntensity={0.45}>
-      <group ref={groupRef} position={[0, -0.2, 0]} rotation={[0.28, 0, 0]}>
-        {/* Outer Dark Royal Charger Plate */}
-        <mesh position={[0, -0.68, 0]}>
-          <cylinderGeometry args={[2.25, 2.0, 0.1, 64]} />
-          <meshStandardMaterial color="#1B191C" roughness={0.28} metalness={0.65} />
-        </mesh>
+    <group ref={pivotRef}>
+      {/* Warm depth halo behind the handi */}
+      <mesh position={[0, -0.05, -0.35]}>
+        <planeGeometry args={[4.8, 4.8]} />
+        <meshBasicMaterial map={glowTexture} transparent opacity={0.75} depthWrite={false} />
+      </mesh>
 
-        {/* Gold Charger Trim */}
-        <mesh position={[0, -0.62, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[2.16, 0.035, 20, 80]} />
-          <meshStandardMaterial color="#FFC857" roughness={0.18} metalness={0.92} />
-        </mesh>
+      <Float speed={1.35} rotationIntensity={0.05} floatIntensity={0.22}>
+        <group position={[0, 0, 0]}>
+          <mesh ref={bowlPlaneRef} position={[0, 0, 0]}>
+            <planeGeometry args={[3.95, 3.95]} />
+            <meshStandardMaterial
+              map={biryaniTexture}
+              alphaMap={alphaMap}
+              transparent
+              roughness={0.42}
+              metalness={0.04}
+            />
+          </mesh>
 
-        {/* Sculpted Copper-Burgundy Handi Bowl */}
-        <mesh position={[0, -0.28, 0]}>
-          <cylinderGeometry args={[1.68, 1.15, 0.72, 64]} />
-          <meshStandardMaterial color="#641E35" roughness={0.3} metalness={0.72} />
-        </mesh>
-
-        {/* Handi Hammered Brass Rim */}
-        <mesh position={[0, 0.08, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[1.66, 0.065, 24, 80]} />
-          <meshStandardMaterial color="#FFC857" roughness={0.2} metalness={0.9} />
-        </mesh>
-
-        {/* Sculpted Biryani Mound Surface with Real Biryani Photograph */}
-        <mesh position={[0, 0.06, 0]} scale={[1, 0.22, 1]}>
-          <sphereGeometry args={[1.56, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2]} />
-          <meshStandardMaterial
-            map={biryaniTexture}
-            roughness={0.55}
-            metalness={0.05}
-          />
-        </mesh>
-
-        {/* Floating Whole Spices (Cardamom, Saffron, Cinnamon, Clove Orbs) */}
-        <group ref={spiceOrbitRef}>
-          {[
-            { pos: [1.95, 0.45, 0.4], color: '#FFC857', size: 0.11 },
-            { pos: [-1.92, 0.35, -0.5], color: '#36B37E', size: 0.1 },
-            { pos: [0.55, 0.78, -1.85], color: '#FF8738', size: 0.12 },
-            { pos: [-0.85, 0.7, 1.78], color: '#FFC857', size: 0.1 },
-            { pos: [1.35, 0.9, -1.25], color: '#FF8738', size: 0.09 },
-          ].map((orb, idx) => (
-            <mesh key={idx} position={orb.pos}>
-              <dodecahedronGeometry args={[orb.size, 0]} />
-              <meshStandardMaterial
-                color={orb.color}
-                emissive={orb.color}
-                emissiveIntensity={0.35}
-                roughness={0.3}
-                metalness={0.5}
-              />
-            </mesh>
-          ))}
+          <BiryaniSteamWisps />
         </group>
+      </Float>
 
-        {/* Rising Hot Steam */}
-        <SteamPlumes />
-      </group>
-    </Float>
+      <FloatingSpiceParticles pointer={pointer} />
+    </group>
   );
 };
 
 /**
- * Fallback real photograph presentation with CSS depth, floating & steam when WebGL is unavailable.
+ * Clean high-resolution static fallback for non-WebGL environments.
  */
-const BiryaniPhotoFallback = () => (
-  <div className="relative w-full h-[360px] sm:h-[440px] flex items-center justify-center">
-    <div className="relative w-72 h-72 sm:w-96 sm:h-96 flex items-center justify-center">
-      <div className="absolute inset-4 rounded-full bg-gradient-to-tr from-burgundy-700/60 via-saffron-500/40 to-gold-400/40 blur-3xl animate-pulse-soft" />
-      <div className="relative w-64 h-64 sm:w-80 sm:h-80 rounded-full p-2 bg-gradient-to-br from-gold-400 via-saffron-500 to-burgundy-700 shadow-2xl animate-float-slow">
-        <img
-          src="/images/menu/hero-biryani.jpg"
-          alt="Hyderabadi Chicken Dum Biryani"
-          className="w-full h-full object-cover rounded-full border-4 border-charcoal"
-        />
-      </div>
+const BiryaniStaticFallback = () => (
+  <motion.div
+    initial={{ opacity: 0, scale: 0.94 }}
+    animate={{ opacity: 1, scale: 1 }}
+    transition={{ duration: 0.9, ease: 'easeOut' }}
+    className="relative w-full h-[360px] sm:h-[440px] lg:h-[520px] flex items-center justify-center p-4"
+  >
+    <div className="relative w-full max-w-[440px] aspect-square flex items-center justify-center">
+      <div className="absolute inset-6 rounded-full bg-gradient-to-tr from-burgundy-700/45 via-saffron-500/25 to-gold-400/20 blur-3xl pointer-events-none" />
+      <img
+        src="/images/menu/hero-biryani.jpg"
+        alt="Hyderabadi Chicken Dum Biryani in Hammered Copper Handi"
+        className="w-full h-full object-contain animate-float-slow select-none"
+        style={{
+          WebkitMaskImage:
+            'radial-gradient(circle at 50% 52%, black 58%, rgba(0,0,0,0.6) 76%, transparent 96%)',
+          maskImage:
+            'radial-gradient(circle at 50% 52%, black 58%, rgba(0,0,0,0.6) 76%, transparent 96%)',
+        }}
+      />
     </div>
-  </div>
+  </motion.div>
 );
 
 const HeroScene3D = () => {
   const [webglReady, setWebglReady] = useState(true);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
+  const stageContainerRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -203,6 +300,27 @@ const HeroScene3D = () => {
     }
   }, []);
 
+  // GSAP cinematic entrance animation
+  useEffect(() => {
+    if (!stageContainerRef.current) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        stageContainerRef.current,
+        { opacity: 0, y: 28, scale: 0.92 },
+        {
+          opacity: 1,
+          y: 0,
+          scale: 1,
+          duration: 1.1,
+          ease: 'power3.out',
+          clearProps: 'transform',
+        }
+      );
+    }, stageContainerRef);
+
+    return () => ctx.revert();
+  }, []);
+
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -211,37 +329,38 @@ const HeroScene3D = () => {
   };
 
   if (!webglReady) {
-    return <BiryaniPhotoFallback />;
+    return <BiryaniStaticFallback />;
   }
 
   return (
     <div
+      ref={stageContainerRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => setPointer({ x: 0, y: 0 })}
-      className="relative w-full h-[360px] sm:h-[440px] lg:h-[500px] select-none"
+      className="relative w-full h-[360px] sm:h-[440px] lg:h-[520px] select-none"
       aria-label="Interactive 3D Hyderabadi Chicken Dum Biryani"
     >
-      <SceneErrorBoundary fallback={<BiryaniPhotoFallback />}>
+      <SceneErrorBoundary fallback={<BiryaniStaticFallback />}>
         <Canvas
           dpr={[1, 1.75]}
-          camera={{ position: [0, 1.65, 5.1], fov: 42 }}
+          camera={{ position: [0, 0, 5.1], fov: 42 }}
           gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         >
-          <ambientLight intensity={0.95} color="#FFF7EC" />
-          <directionalLight position={[4, 6, 5]} intensity={1.7} color="#FFE4B5" />
-          <pointLight position={[-4, 2, 3]} intensity={1.4} color="#FF8738" />
-          <pointLight position={[3, -1, -3]} intensity={1.2} color="#641E35" />
+          <ambientLight intensity={1.25} color="#FFF7EC" />
+          <directionalLight position={[3.5, 4.5, 5]} intensity={1.1} color="#FFEAD0" />
+          <pointLight position={[-3.5, 1.5, 3]} intensity={0.75} color="#FF9E4F" />
+          <pointLight position={[3, -2, 2.5]} intensity={0.55} color="#FFC857" />
 
           <Suspense fallback={null}>
-            <BiryaniHandi3D pointer={pointer} />
+            <ChickenBiryani3DStage pointer={pointer} />
           </Suspense>
 
           <Sparkles
-            count={42}
-            scale={[5.2, 3.8, 4]}
-            size={2.2}
-            speed={0.32}
-            opacity={0.55}
+            count={26}
+            scale={[4.8, 3.6, 2.2]}
+            size={1.6}
+            speed={0.22}
+            opacity={0.42}
             color="#FFC857"
           />
         </Canvas>

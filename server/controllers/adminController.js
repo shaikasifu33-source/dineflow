@@ -2,9 +2,11 @@ import User from '../models/User.js';
 import Inventory from '../models/Inventory.js';
 import Order from '../models/Order.js';
 import Table from '../models/Table.js';
+import MenuItem from '../models/MenuItem.js';
 import Reservation from '../models/Reservation.js';
 import Payment from '../models/Payment.js';
 import KOT from '../models/KOT.js';
+import WaiterRequest from '../models/WaiterRequest.js';
 
 // ---------------- STAFF MANAGEMENT (ADMIN ONLY) ----------------
 
@@ -160,9 +162,14 @@ export const getAdminOverview = async (req, res, next) => {
 
     const [
       totalOrders,
+      pendingOrders,
+      completedOrders,
       todayPayments,
       allPayments,
       tables,
+      totalMenuItems,
+      availableMenuItems,
+      activeWaiterRequests,
       reservationsCount,
       pendingKots,
       lowStockItems,
@@ -171,14 +178,31 @@ export const getAdminOverview = async (req, res, next) => {
       paymentMethodsAgg,
     ] = await Promise.all([
       Order.countDocuments(),
-      Payment.find({ createdAt: { $gte: startOfToday }, status: 'Completed' }),
-      Payment.find({ status: 'Completed' }).sort({ createdAt: -1 }).limit(10),
+      Order.countDocuments({
+        status: {
+          $in: ['ORDER PLACED', 'ORDER ACCEPTED', 'FOOD PREPARING', 'FOOD READY', 'OUT FOR SERVING'],
+        },
+      }),
+      Order.countDocuments({ status: 'SERVED' }),
+      Payment.find({
+        createdAt: { $gte: startOfToday },
+        status: { $in: ['Paid', 'Completed'] },
+      }),
+      Payment.find({ status: { $in: ['Paid', 'Completed'] } })
+        .sort({ createdAt: -1 })
+        .limit(10),
       Table.find().sort({ tableNumber: 1 }),
+      MenuItem.countDocuments(),
+      MenuItem.countDocuments({ isAvailable: true }),
+      WaiterRequest.countDocuments({
+        status: { $in: ['Pending', 'Accepted', 'Waiter Assigned', 'In Progress'] },
+      }),
       Reservation.countDocuments({ status: { $in: ['Confirmed', 'Seated'] } }),
       KOT.countDocuments({ status: { $in: ['Pending', 'Preparing'] } }),
       Inventory.find({ $expr: { $lte: ['$quantity', '$reorderThreshold'] } }),
       Order.find().sort({ createdAt: -1 }).limit(8),
       Order.aggregate([
+        { $match: { status: { $ne: 'CANCELLED' } } },
         { $unwind: '$items' },
         {
           $group: {
@@ -191,7 +215,7 @@ export const getAdminOverview = async (req, res, next) => {
         { $limit: 6 },
       ]),
       Payment.aggregate([
-        { $match: { status: 'Completed' } },
+        { $match: { status: { $in: ['Paid', 'Completed'] } } },
         {
           $group: {
             _id: '$method',
@@ -204,7 +228,7 @@ export const getAdminOverview = async (req, res, next) => {
 
     const todayRevenue = todayPayments.reduce((sum, p) => sum + p.amount, 0);
     const totalRevenueResult = await Payment.aggregate([
-      { $match: { status: 'Completed' } },
+      { $match: { status: { $in: ['Paid', 'Completed'] } } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]);
     const totalRevenue = totalRevenueResult[0]?.total || 0;
@@ -215,7 +239,12 @@ export const getAdminOverview = async (req, res, next) => {
     sevenDaysAgo.setHours(0, 0, 0, 0);
 
     const dailySales = await Payment.aggregate([
-      { $match: { status: 'Completed', createdAt: { $gte: sevenDaysAgo } } },
+      {
+        $match: {
+          status: { $in: ['Paid', 'Completed'] },
+          createdAt: { $gte: sevenDaysAgo },
+        },
+      },
       {
         $group: {
           _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
@@ -238,9 +267,14 @@ export const getAdminOverview = async (req, res, next) => {
           todayRevenue,
           totalRevenue,
           totalOrders,
+          pendingOrders,
+          completedOrders,
           activeTables,
           availableTables,
           totalTables: tables.length,
+          totalMenuItems,
+          availableMenuItems,
+          activeWaiterRequests,
           reservationsCount,
           pendingKots,
           lowStockCount: lowStockItems.length,

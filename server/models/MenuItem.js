@@ -57,6 +57,19 @@ const MenuItemSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    isRecommended: {
+      type: Boolean,
+      default: false,
+    },
+    isTodaySpecial: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    orderCount: {
+      type: Number,
+      default: 0,
+    },
     customizations: {
       type: [String],
       default: [],

@@ -1,19 +1,23 @@
 import express from 'express';
 import {
-  verifyTableByNumber,
+  verifyTableByUniqueId,
   getTables,
   createTable,
   updateTable,
   regenerateTableQR,
   updateTableStatus,
   deleteTable,
+  downloadAllQRCodesPdf,
 } from '../controllers/tableController.js';
 import { protect, authorize } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
-// Public QR table validation
-router.get('/verify/:tableNumber', verifyTableByNumber);
+// Public QR table validation using unpredictable uniqueTableId
+router.get('/verify/:uniqueTableId', verifyTableByUniqueId);
+
+// Admin-only printable PDF export of all QR codes (must be before /:id routes)
+router.get('/qr/pdf', protect, authorize('admin'), downloadAllQRCodesPdf);
 
 // Waiter & Admin table access
 router.get('/', protect, authorize('waiter', 'admin'), getTables);

@@ -13,6 +13,7 @@ import orderRoutes from './routes/orderRoutes.js';
 import kotRoutes from './routes/kotRoutes.js';
 import billingRoutes from './routes/billingRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import waiterRequestRoutes from './routes/waiterRequestRoutes.js';
 import { notFound, errorHandler } from './middleware/errorMiddleware.js';
 
 const app = express();
@@ -84,6 +85,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/kots', kotRoutes);
 app.use('/api', billingRoutes); // /api/bills, /api/payments
 app.use('/api/admin', adminRoutes);
+app.use('/api/waiter-requests', waiterRequestRoutes);
 
 // Error Handling Middlewares
 app.use(notFound);

@@ -11,7 +11,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import api from '../services/api';
-import socket from '../utils/socket';
+import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
 
 const COLUMNS = ['Pending', 'Preparing', 'Ready', 'Served'];
@@ -46,8 +46,7 @@ const KitchenDashboard = () => {
     fetchKots();
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
 
-    socket.connect();
-    socket.emit('join:role', 'kitchen');
+    connectStaffSocket('kitchen');
 
     const onNewKot = (kot) => {
       setLiveAlert(`New ${kot.kotNumber} received for Table ${String(kot.tableNumber).padStart(2, '0')}!`);
@@ -59,12 +58,16 @@ const KitchenDashboard = () => {
     };
 
     socket.on('kot:created', onNewKot);
+    socket.on('new-order', onKotUpdate);
     socket.on('kot:statusUpdated', onKotUpdate);
+    socket.on('order-status-updated', onKotUpdate);
 
     return () => {
       clearInterval(timer);
       socket.off('kot:created', onNewKot);
+      socket.off('new-order', onKotUpdate);
       socket.off('kot:statusUpdated', onKotUpdate);
+      socket.off('order-status-updated', onKotUpdate);
     };
   }, [fetchKots]);
 
