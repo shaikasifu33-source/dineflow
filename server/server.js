@@ -9,7 +9,8 @@ import { corsOriginValidator } from './config/cors.js';
 
 dotenv.config();
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT) || 5000;
+const HOST = '0.0.0.0';
 const server = http.createServer(app);
 
 const io = new Server(server, {
@@ -23,17 +24,29 @@ const io = new Server(server, {
 app.set('io', io);
 initializeSocketIO(io);
 
-connectDB()
-  .then(async () => {
-    // Ensure baseline categories, dishes, tables, and owner/staff accounts exist
+// Bind immediately to 0.0.0.0:PORT so Render port detection succeeds without waiting on Atlas seeding
+server.listen(PORT, HOST, () => {
+  console.log(
+    `DineFlow Server listening on http://${HOST}:${PORT} (${process.env.NODE_ENV || 'development'} mode)`
+  );
+});
+
+server.on('error', (err) => {
+  console.error(`Server startup error: ${err.message}`);
+  process.exit(1);
+});
+
+const bootstrapDatabase = async () => {
+  try {
+    await connectDB();
     await seedDatabase();
-    server.listen(PORT, () => {
-      console.log(
-        `DineFlow Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`
-      );
-    });
-  })
-  .catch((err) => {
-    console.error(`Database connection failed: ${err.message}`);
-    process.exit(1);
-  });
+  } catch (err) {
+    console.error(`Database connection/seed error: ${err.message}`);
+    if (process.env.NODE_ENV === 'production') {
+      // Retry transient Atlas network errors every 15s instead of crashing the HTTP health endpoint
+      setTimeout(bootstrapDatabase, 15000);
+    }
+  }
+};
+
+bootstrapDatabase();

@@ -1,4 +1,11 @@
 {
+  "name": "dineflow",
+  "private": true,
+  "scripts": {
+    "start": "npm --prefix server start",
+    "build:client": "npm --prefix client install && npm --prefix client run build",
+    "build:server": "npm --prefix server install"
+  },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
