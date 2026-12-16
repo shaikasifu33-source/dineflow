@@ -539,6 +539,11 @@ export const seedDatabase = async () => {
     const existing = await User.findOne({ email: u.email });
     if (!existing) {
       await User.create(u);
+    } else if (!/^\$2[aby]\$\d{2}\$/.test(existing.password || '')) {
+      existing.password = u.password;
+      existing.markModified('password');
+      if (existing.role === 'owner') existing.role = 'admin';
+      await existing.save();
     }
   }
 

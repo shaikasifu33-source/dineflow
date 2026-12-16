@@ -22,9 +22,11 @@ router.post('/categories', protect, authorize('admin'), createCategory);
 router.put('/categories/:id', protect, authorize('admin'), updateCategory);
 router.delete('/categories/:id', protect, authorize('admin'), deleteCategory);
 
-// Menu Items
+// Menu Items (also expose /dishes read aliases for compatibility)
 router.get('/menu', getMenuItems);
 router.get('/menu/:id', getMenuItemById);
+router.get('/dishes', getMenuItems);
+router.get('/dishes/:id', getMenuItemById);
 router.post(
   '/menu',
   protect,

@@ -41,6 +41,7 @@ const Menu = () => {
   const [categories, setCategories] = useState([]);
   const [dishes, setDishes] = useState([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
+  const [menuError, setMenuError] = useState('');
 
   const [validatedTable, setValidatedTable] = useState(null);
   const [customerSessionId, setCustomerSessionId] = useState('');
@@ -109,6 +110,7 @@ const Menu = () => {
   }, [orderNotes, notesStorageKey]);
 
   const loadMenu = useCallback(async () => {
+    setMenuError('');
     try {
       const [catRes, menuRes] = await Promise.all([
         api.get('/categories'),
@@ -118,6 +120,10 @@ const Menu = () => {
       setDishes(menuRes.data?.data || []);
     } catch (err) {
       console.error('Failed to load menu from MongoDB', err);
+      setMenuError(
+        err.response?.data?.message ||
+          'Unable to load menu items from the server. Please check your connection and try again.'
+      );
     } finally {
       setLoadingMenu(false);
     }
@@ -617,6 +623,18 @@ const Menu = () => {
                 className="h-80 rounded-2xl bg-white/70 animate-pulse border border-burgundy-700/10"
               />
             ))}
+          </div>
+        ) : menuError ? (
+          <div className="bg-white rounded-2xl p-10 text-center border border-burgundy-700/20 space-y-3">
+            <p className="text-base font-bold text-burgundy-700">Failed to Load Menu</p>
+            <p className="text-xs text-charcoal/70 max-w-md mx-auto">{menuError}</p>
+            <button
+              type="button"
+              onClick={loadMenu}
+              className="px-4 py-2 rounded-xl bg-burgundy-700 text-cream text-xs font-bold hover:bg-burgundy-800 transition-colors"
+            >
+              Retry Loading Menu
+            </button>
           </div>
         ) : filteredDishes.length === 0 ? (
           <div className="bg-white rounded-2xl p-12 text-center border border-burgundy-700/10">

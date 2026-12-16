@@ -24,8 +24,11 @@ export const AuthProvider = ({ children }) => {
           setUser(response.data.data);
           localStorage.setItem('user', JSON.stringify(response.data.data));
         } catch (error) {
-          console.error('Session expired or token invalid', error);
-          logout();
+          console.error('Session check failed', error);
+          const status = error?.response?.status;
+          if (status === 401 || status === 403) {
+            logout();
+          }
         }
       }
       setLoading(false);
