@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  CreditCard,
+  FileText,
   Flame,
   PlusCircle,
   QrCode,
@@ -32,26 +34,26 @@ const STAGES = [
   },
   {
     key: 'ORDER ACCEPTED',
-    label: 'Order Accepted',
+    label: 'Accepted',
     message: 'The restaurant has accepted your order.',
     icon: CheckCircle2,
   },
   {
     key: 'FOOD PREPARING',
-    label: 'Preparing Your Food',
+    label: 'Preparing',
     message: 'Our kitchen is preparing your delicious food!',
     icon: Flame,
   },
   {
     key: 'FOOD READY',
-    label: 'Food Ready',
-    message: 'Your food is ready!',
+    label: 'Ready for Serving',
+    message: 'Your food is ready for serving!',
     icon: ChefHat,
   },
   {
     key: 'OUT FOR SERVING',
     label: 'Out for Serving',
-    message: 'Your waiter is bringing your order.',
+    message: 'Your waiter is bringing your order to your table.',
     icon: Truck,
   },
   {
@@ -59,6 +61,12 @@ const STAGES = [
     label: 'Served',
     message: 'Enjoy your meal! Thank you for choosing DineFlow.',
     icon: Sparkles,
+  },
+  {
+    key: 'COMPLETED',
+    label: 'Completed',
+    message: 'Your order is completed. Thank you for dining with DineFlow!',
+    icon: CheckCircle2,
   },
 ];
 
@@ -68,6 +76,7 @@ const OrderTracking = () => {
   const uniqueTableId = searchParams.get('table') || '';
 
   const [order, setOrder] = useState(null);
+  const [receipt, setReceipt] = useState(null);
   const [sessionOrders, setSessionOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -81,15 +90,40 @@ const OrderTracking = () => {
     : '';
 
   const fetchOrder = useCallback(async () => {
-    if (!orderId) return;
     try {
-      const res = await api.get(`/orders/track/${orderId}`, {
-        params: uniqueTableId ? { table: uniqueTableId } : {},
-      });
-      const data = res.data?.data;
-      setOrder(data?.order || null);
-      setSessionOrders(data?.sessionOrders || []);
-      setError('');
+      if (orderId) {
+        const res = await api.get(`/orders/track/${orderId}`, {
+          params: uniqueTableId ? { table: uniqueTableId } : {},
+        });
+        const data = res.data?.data;
+        setOrder(data?.order || null);
+        setReceipt(data?.receipt || null);
+        setSessionOrders(data?.sessionOrders || []);
+        setError('');
+        return;
+      }
+
+      if (uniqueTableId) {
+        const sessRes = await api.get(`/orders/session/${encodeURIComponent(uniqueTableId)}`);
+        const list = sessRes.data?.data?.orders || [];
+        setSessionOrders(list);
+        if (list.length > 0) {
+          const latest = list[0];
+          const res = await api.get(`/orders/track/${latest._id}`, {
+            params: { table: uniqueTableId },
+          });
+          const data = res.data?.data;
+          setOrder(data?.order || latest);
+          setReceipt(data?.receipt || null);
+          setSessionOrders(data?.sessionOrders || list);
+        } else {
+          setOrder(null);
+          setReceipt(null);
+        }
+        setError('');
+      } else {
+        setError('Please scan your table QR code to view your orders.');
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -102,6 +136,8 @@ const OrderTracking = () => {
 
   useEffect(() => {
     fetchOrder();
+    const pollTimer = setInterval(fetchOrder, 5000);
+    return () => clearInterval(pollTimer);
   }, [fetchOrder]);
 
   useEffect(() => {
@@ -119,10 +155,15 @@ const OrderTracking = () => {
       }
       if (String(updated._id) === String(order._id) || updated.orderNumber === order.orderNumber) {
         setOrder((prev) => ({ ...(prev || {}), ...updated }));
+        if (updated.paymentStatus === 'Paid') {
+          fetchOrder();
+        }
       }
       setSessionOrders((prev) =>
         prev.map((o) =>
-          String(o._id) === String(updated._id) ? { ...o, status: updated.status } : o
+          String(o._id) === String(updated._id)
+            ? { ...o, status: updated.status, paymentStatus: updated.paymentStatus }
+            : o
         )
       );
     };
@@ -235,17 +276,33 @@ const OrderTracking = () => {
               Loading real-time order tracker...
             </p>
           </div>
-        ) : error || !order ? (
+        ) : error ? (
           <div className="bg-white rounded-3xl p-8 border border-burgundy-700/20 shadow-warm text-center space-y-4">
             <XCircle className="w-12 h-12 text-burgundy-700 mx-auto" />
             <h2 className="text-xl font-bold font-display text-charcoal">Order Not Accessible</h2>
             <p className="text-sm text-charcoal/75 max-w-md mx-auto">{error}</p>
             <Link
-              to="/menu"
+              to={uniqueTableId ? `/menu?table=${encodeURIComponent(uniqueTableId)}` : '/menu'}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-burgundy-700 text-cream text-xs font-bold"
             >
               <QrCode className="w-4 h-4" />
               <span>Return to Digital Menu</span>
+            </Link>
+          </div>
+        ) : !order ? (
+          <div className="bg-white rounded-3xl p-8 border border-burgundy-700/15 shadow-warm text-center space-y-4">
+            <ShoppingBag className="w-12 h-12 text-burgundy-700/45 mx-auto" />
+            <h2 className="text-xl font-bold font-display text-charcoal">No Orders Placed Yet</h2>
+            <p className="text-sm text-charcoal/75 max-w-md mx-auto">
+              You have not confirmed an order for this table session yet. Browse the menu to
+              add dishes and complete checkout.
+            </p>
+            <Link
+              to={uniqueTableId ? `/menu?table=${encodeURIComponent(uniqueTableId)}` : '/menu'}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-burgundy-700 text-cream text-xs font-bold"
+            >
+              <UtensilsCrossed className="w-4 h-4" />
+              <span>Browse Digital Menu</span>
             </Link>
           </div>
         ) : (
@@ -345,8 +402,12 @@ const OrderTracking = () => {
                   <div className="space-y-1">
                     {STAGES.map((stage, idx) => {
                       const StageIcon = stage.icon;
-                      const isDone = idx < activeStageIndex || order.status === 'SERVED';
-                      const isCurrent = idx === activeStageIndex && order.status !== 'SERVED';
+                      const isDone =
+                        idx < activeStageIndex ||
+                        order.status === 'COMPLETED' ||
+                        (order.status === 'SERVED' && stage.key === 'SERVED');
+                      const isCurrent =
+                        idx === activeStageIndex && order.status !== 'COMPLETED';
                       const historyEntry = [...(order.statusHistory || [])]
                         .reverse()
                         .find((h) => h.status === stage.key);
@@ -477,6 +538,45 @@ const OrderTracking = () => {
 
                 {/* Action Buttons */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
+                  {order.paymentStatus === 'Paid' ? (
+                    <Link
+                      to={`/receipt/${receipt?.receiptNumber || order._id}${
+                        uniqueTableId ? `?table=${encodeURIComponent(uniqueTableId)}` : ''
+                      }`}
+                      className="w-full py-3.5 px-4 rounded-2xl bg-fresh hover:bg-fresh-600 text-white font-bold text-sm shadow-sm transition-all inline-flex items-center justify-center gap-2"
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>View Payment Receipt</span>
+                    </Link>
+                  ) : !isCancelled ? (
+                    <div className="space-y-2.5">
+                      {order.paymentStatus === 'CASH PENDING' && (
+                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs">
+                          <p className="font-extrabold uppercase tracking-wider">
+                            Payment Status: CASH PENDING
+                          </p>
+                          <p className="mt-0.5">
+                            Please pay ₹{order.totalAmount} in cash at the counter or to your
+                            waiter. Your paid receipt will unlock after staff confirms receipt.
+                          </p>
+                        </div>
+                      )}
+                      <Link
+                        to={`/pay/${order._id}${
+                          uniqueTableId ? `?table=${encodeURIComponent(uniqueTableId)}` : ''
+                        }`}
+                        className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-saffron-500 to-amber-500 text-charcoal font-extrabold text-sm shadow-glow-amber hover:brightness-105 transition-all inline-flex items-center justify-center gap-2"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>
+                          {order.paymentStatus === 'CASH PENDING'
+                            ? `Switch to Online / Demo Payment · ₹${order.totalAmount}`
+                            : `Complete Payment · ₹${order.totalAmount}`}
+                        </span>
+                      </Link>
+                    </div>
+                  ) : null}
+
                   <Link
                     to={uniqueTableId ? `/menu?table=${encodeURIComponent(uniqueTableId)}` : '/menu'}
                     className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-burgundy-700 to-saffron-500 text-cream font-bold text-sm shadow-warm hover:brightness-110 transition-all inline-flex items-center justify-center gap-2"

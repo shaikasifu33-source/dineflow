@@ -3,11 +3,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Award,
   Bell,
   CheckCircle2,
-  ChefHat,
   Clock,
+  CreditCard,
+  FileText,
   Flame,
   Info,
   Leaf,
@@ -27,8 +29,7 @@ import api from '../services/api';
 import socket, { connectTableSocket } from '../utils/socket';
 import { resolveFoodImage } from '../utils/imageUrl';
 import CallWaiterModal from '../components/CallWaiterModal';
-
-const PAYMENT_METHODS = ['Pay at Counter', 'Cash', 'UPI', 'Card'];
+import { getOrderStageLabel } from '../utils/orderStages';
 
 const Menu = () => {
   const { tableId } = useParams();
@@ -71,10 +72,18 @@ const Menu = () => {
     }
   });
 
-  const [orderNotes, setOrderNotes] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('Pay at Counter');
+  const notesStorageKey = rawTableParam
+    ? `dineflow_notes_${rawTableParam}`
+    : 'dineflow_notes_preview';
+
+  const [orderNotes, setOrderNotes] = useState(() => {
+    try {
+      return localStorage.getItem(notesStorageKey) || '';
+    } catch {
+      return '';
+    }
+  });
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderNotice, setOrderNotice] = useState('');
   const [orderError, setOrderError] = useState('');
 
@@ -82,7 +91,7 @@ const Menu = () => {
   const [waiterModalOpen, setWaiterModalOpen] = useState(false);
   const [activeWaiterRequest, setActiveWaiterRequest] = useState(null);
 
-  // Sync cart changes to table-scoped localStorage
+  // Sync cart and notes to table-scoped localStorage
   useEffect(() => {
     try {
       localStorage.setItem(cartStorageKey, JSON.stringify(cart));
@@ -90,6 +99,14 @@ const Menu = () => {
       // Ignore storage quota issues
     }
   }, [cart, cartStorageKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(notesStorageKey, orderNotes);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [orderNotes, notesStorageKey]);
 
   const loadMenu = useCallback(async () => {
     try {
@@ -168,9 +185,14 @@ const Menu = () => {
       if (rawTableParam) fetchTableSessionOrders(rawTableParam);
     };
 
+    const pollTimer = setInterval(() => {
+      if (rawTableParam) fetchTableSessionOrders(rawTableParam);
+    }, 15000);
+
     socket.on('table:orderUpdated', handleTableOrderUpdate);
     socket.on('order-status-updated', handleTableOrderUpdate);
     return () => {
+      clearInterval(pollTimer);
       socket.off('table:orderUpdated', handleTableOrderUpdate);
       socket.off('order-status-updated', handleTableOrderUpdate);
     };
@@ -258,49 +280,19 @@ const Menu = () => {
     return { count, subtotal, taxAmount, serviceCharge, finalTotal };
   }, [cart]);
 
-  const submitTableOrder = async (e) => {
-    e.preventDefault();
+  const handleProceedToCheckout = () => {
     setOrderError('');
-
-    if (!validatedTable) {
-      setOrderError('Please scan a valid DineFlow table QR code at your seat to submit an order.');
+    if (cart.length === 0) {
+      setOrderError('Your cart is empty. Please add at least one dish to proceed to checkout.');
       return;
     }
-    if (cart.length === 0) return;
-
-    setSubmittingOrder(true);
-    try {
-      const res = await api.post('/orders/qr', {
-        uniqueTableId: validatedTable.uniqueTableId,
-        customerSessionId: customerSessionId || validatedTable.customerSessionId,
-        items: cart.map((c) => ({
-          menuItemId: c.menuItemId,
-          quantity: c.qty,
-          customization: c.customization,
-          specialInstructions: c.note,
-        })),
-        specialInstructions: orderNotes.trim(),
-        paymentMethod,
-      });
-
-      const createdOrder = res.data?.data?.order;
-      setCart([]);
-      setOrderNotes('');
-      setDrawerOpen(false);
-      setOrderNotice(res.data?.message || 'Order sent to DineFlow Kitchen!');
-
-      if (createdOrder?._id) {
-        navigate(
-          `/track/${createdOrder._id}?table=${encodeURIComponent(validatedTable.uniqueTableId)}`
-        );
-      } else {
-        await fetchTableSessionOrders(validatedTable.uniqueTableId);
-      }
-    } catch (err) {
-      setOrderError(err.response?.data?.message || 'Could not submit order. Please try again.');
-    } finally {
-      setSubmittingOrder(false);
-    }
+    const targetTable = validatedTable?.uniqueTableId || rawTableParam;
+    setDrawerOpen(false);
+    navigate(
+      targetTable
+        ? `/checkout?table=${encodeURIComponent(targetTable)}`
+        : '/checkout'
+    );
   };
 
   const openDishDetail = (dish) => {
@@ -312,48 +304,50 @@ const Menu = () => {
   const latestSessionOrder = sessionOrders[0] || null;
 
   return (
-    <div className="min-h-screen bg-cream text-charcoal pb-28">
+    <div className="min-h-screen bg-cream text-charcoal pb-28 overflow-x-hidden">
       {/* Sticky Restaurant Header */}
       <header className="sticky top-0 z-40 bg-charcoal-950 text-cream border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Link
               to="/"
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-cream transition-colors shrink-0"
+              className="p-1.5 sm:p-2 rounded-xl bg-white/10 hover:bg-white/15 text-cream transition-colors shrink-0"
               aria-label="Back to DineFlow home"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-burgundy-700 to-saffron-500 flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden sm:flex w-9 h-9 rounded-xl bg-gradient-to-br from-burgundy-700 to-saffron-500 items-center justify-center shrink-0">
                 <UtensilsCrossed className="w-4 h-4 text-cream" />
               </div>
-              <div className="min-w-0">
-                <h1 className="font-display font-bold text-base sm:text-lg leading-none truncate">
+              <div>
+                <h1 className="font-display font-bold text-sm sm:text-lg leading-none whitespace-nowrap">
                   DINE<span className="text-gold-400">FLOW</span>
                 </h1>
-                <p className="text-[11px] text-cream/65 mt-0.5 truncate">QR Digital Dine-In Menu</p>
+                <p className="hidden sm:block text-[11px] text-cream/65 mt-0.5 truncate">
+                  QR Digital Dine-In Menu
+                </p>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {validatedTable ? (
               <>
                 <div
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-burgundy-700 border border-gold-400/40 text-xs font-bold text-gold-300"
+                  className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-burgundy-700 border border-gold-400/40 text-[11px] sm:text-xs font-bold text-gold-300"
                   title="Table locked via unique QR code scan"
                 >
-                  <Lock className="w-3 h-3" />
+                  <Lock className="w-3 h-3 shrink-0" />
                   <span>{validatedTable.label}</span>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setWaiterModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-gold-400/40 text-gold-300 text-xs font-bold transition-colors"
+                  className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-gold-400/40 text-gold-300 text-[11px] sm:text-xs font-bold transition-colors"
                 >
-                  <Bell className="w-3.5 h-3.5 text-saffron-400" />
+                  <Bell className="w-3.5 h-3.5 text-saffron-400 shrink-0" />
                   <span className="hidden sm:inline">
                     {activeWaiterRequest ? `Waiter: ${activeWaiterRequest.status}` : 'Call Waiter'}
                   </span>
@@ -367,24 +361,32 @@ const Menu = () => {
               </div>
             )}
 
-            {latestSessionOrder && validatedTable && (
+            {validatedTable && (
               <Link
-                to={`/track/${latestSessionOrder._id}?table=${encodeURIComponent(
-                  validatedTable.uniqueTableId
-                )}`}
+                to={
+                  latestSessionOrder
+                    ? `/track/${latestSessionOrder._id}?table=${encodeURIComponent(
+                        validatedTable.uniqueTableId
+                      )}`
+                    : `/my-orders?table=${encodeURIComponent(validatedTable.uniqueTableId)}`
+                }
                 className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fresh/20 border border-fresh/40 text-emerald-300 text-xs font-bold"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Track {latestSessionOrder.orderNumber}</span>
+                <span>
+                  {latestSessionOrder
+                    ? `Track ${latestSessionOrder.orderNumber}`
+                    : 'My Orders'}
+                </span>
               </Link>
             )}
 
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-charcoal text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-charcoal text-[11px] sm:text-xs font-bold transition-colors"
             >
-              <ShoppingBag className="w-4 h-4" />
+              <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>Cart ({cartTotals.count})</span>
             </button>
           </div>
@@ -436,14 +438,37 @@ const Menu = () => {
               </button>
 
               {latestSessionOrder && (
-                <Link
-                  to={`/track/${latestSessionOrder._id}?table=${encodeURIComponent(
-                    validatedTable.uniqueTableId
-                  )}`}
-                  className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/20 border border-white/20 text-xs font-bold text-cream whitespace-nowrap"
-                >
-                  Track {latestSessionOrder.orderNumber} ({latestSessionOrder.status})
-                </Link>
+                <>
+                  <Link
+                    to={`/track/${latestSessionOrder._id}?table=${encodeURIComponent(
+                      validatedTable.uniqueTableId
+                    )}`}
+                    className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/20 border border-white/20 text-xs font-bold text-cream text-center"
+                  >
+                    Track {latestSessionOrder.orderNumber} ({getOrderStageLabel(latestSessionOrder.status)})
+                  </Link>
+                  {latestSessionOrder.paymentStatus === 'Paid' ? (
+                    <Link
+                      to={`/receipt/${latestSessionOrder._id}?table=${encodeURIComponent(
+                        validatedTable.uniqueTableId
+                      )}`}
+                      className="px-4 py-2.5 rounded-xl bg-fresh hover:bg-fresh-600 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Receipt</span>
+                    </Link>
+                  ) : latestSessionOrder.status !== 'CANCELLED' ? (
+                    <Link
+                      to={`/bill/${latestSessionOrder._id}?table=${encodeURIComponent(
+                        validatedTable.uniqueTableId
+                      )}`}
+                      className="px-4 py-2.5 rounded-xl bg-gold-400 hover:bg-gold-300 text-charcoal text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Bill & Pay Now</span>
+                    </Link>
+                  ) : null}
+                </>
               )}
             </div>
           </div>
@@ -487,7 +512,7 @@ const Menu = () => {
         )}
 
         {/* Search, Highlight Pills, Diet & Category Controls */}
-        <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 shadow-card-soft space-y-3.5">
+        <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 shadow-card-soft space-y-3.5 min-w-0 max-w-full overflow-hidden">
           <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-charcoal/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -744,8 +769,9 @@ const Menu = () => {
                 <p className="text-sm font-bold">Total ₹{cartTotals.finalTotal}</p>
               </div>
             </div>
-            <span className="px-4 py-2 rounded-xl bg-saffron-500 text-charcoal text-xs font-bold">
-              {validatedTable ? 'Review & Order' : 'View Cart'}
+            <span className="px-4 py-2 rounded-xl bg-saffron-500 text-charcoal text-xs font-bold inline-flex items-center gap-1.5">
+              <span>View Cart & Checkout</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </span>
           </button>
         </div>
@@ -868,9 +894,9 @@ const Menu = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-6">
-              <form onSubmit={submitTableOrder} className="space-y-4">
+              <div className="space-y-4">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
-                  Selected Items
+                  Selected Items ({cartTotals.count})
                 </h4>
 
                 {orderError && (
@@ -913,6 +939,7 @@ const Menu = () => {
                           <button
                             type="button"
                             onClick={() => updateCartQty(entry.key, -1)}
+                            aria-label={`Decrease quantity of ${entry.name}`}
                             className="w-7 h-7 rounded-lg bg-cream-200 flex items-center justify-center hover:bg-burgundy-700 hover:text-cream"
                           >
                             {entry.qty === 1 ? (
@@ -925,6 +952,7 @@ const Menu = () => {
                           <button
                             type="button"
                             onClick={() => updateCartQty(entry.key, 1)}
+                            aria-label={`Increase quantity of ${entry.name}`}
                             className="w-7 h-7 rounded-lg bg-burgundy-700 text-cream flex items-center justify-center"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -932,6 +960,7 @@ const Menu = () => {
                           <button
                             type="button"
                             onClick={() => removeFromCart(entry.key)}
+                            aria-label={`Remove ${entry.name}`}
                             className="w-7 h-7 rounded-lg bg-burgundy-700/10 text-burgundy-700 flex items-center justify-center ml-0.5"
                             title="Remove item"
                           >
@@ -954,29 +983,6 @@ const Menu = () => {
                       />
                     </div>
 
-                    {/* Payment Method Selection */}
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-1.5">
-                        Payment Preference
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {PAYMENT_METHODS.map((method) => (
-                          <button
-                            key={method}
-                            type="button"
-                            onClick={() => setPaymentMethod(method)}
-                            className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                              paymentMethod === method
-                                ? 'bg-burgundy-700 text-cream border-burgundy-700'
-                                : 'bg-white text-charcoal border-burgundy-700/15'
-                            }`}
-                          >
-                            {method}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
                     {/* Full Bill Breakdown */}
                     <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10 space-y-1.5 text-xs">
                       <div className="flex justify-between text-charcoal/75">
@@ -997,27 +1003,17 @@ const Menu = () => {
                       </div>
                     </div>
 
-                    {validatedTable ? (
-                      <button
-                        type="submit"
-                        disabled={submittingOrder}
-                        className="w-full py-3.5 rounded-xl bg-gradient-to-r from-burgundy-700 to-saffron-500 text-cream font-bold text-sm shadow-warm hover:brightness-110 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-                      >
-                        <ChefHat className="w-4 h-4" />
-                        <span>
-                          {submittingOrder
-                            ? 'Confirming Order...'
-                            : `Confirm & Place Order · ₹${cartTotals.finalTotal}`}
-                        </span>
-                      </button>
-                    ) : (
-                      <div className="p-3.5 rounded-xl bg-saffron-500/15 border border-saffron-500/35 text-xs text-charcoal font-medium text-center">
-                        Please scan your dining table’s unique QR code to place an order.
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleProceedToCheckout}
+                      className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-burgundy-700 to-saffron-500 text-cream font-bold text-sm shadow-warm hover:brightness-110 transition-all flex items-center justify-center gap-2"
+                    >
+                      <span>Proceed to Checkout · ₹{cartTotals.finalTotal}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
                   </div>
                 )}
-              </form>
+              </div>
 
               {/* Session Orders Quick List */}
               {sessionOrders.length > 0 && validatedTable && (
@@ -1025,32 +1021,68 @@ const Menu = () => {
                   <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
                     Orders Placed in This Session
                   </h4>
-                  {sessionOrders.map((ord) => (
-                    <Link
-                      key={ord._id}
-                      to={`/track/${ord._id}?table=${encodeURIComponent(
-                        validatedTable.uniqueTableId
-                      )}`}
-                      onClick={() => setDrawerOpen(false)}
-                      className="block bg-white rounded-2xl p-3.5 border border-burgundy-700/10 hover:border-burgundy-700 transition-all"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-burgundy-700">
-                          {ord.orderNumber}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-saffron-500/20 text-saffron-700">
-                          {ord.status}
-                        </span>
+                  {sessionOrders.map((ord) => {
+                    const tableParam = encodeURIComponent(validatedTable.uniqueTableId);
+                    const isPaid = ord.paymentStatus === 'Paid';
+                    return (
+                      <div
+                        key={ord._id}
+                        className="bg-white rounded-2xl p-3.5 border border-burgundy-700/10 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-burgundy-700">
+                            {ord.orderNumber}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isPaid
+                                  ? 'bg-fresh/15 text-fresh'
+                                  : 'bg-charcoal/10 text-charcoal/70'
+                              }`}
+                            >
+                              {isPaid ? 'Paid' : 'Unpaid'}
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-saffron-500/20 text-saffron-700">
+                              {getOrderStageLabel(ord.status)}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-xs text-charcoal/75">
+                          {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </p>
+                        <div className="flex items-center justify-between text-[11px] font-bold pt-1 border-t border-cream-200">
+                          <span className="text-charcoal">₹{ord.totalAmount}</span>
+                          <div className="flex items-center gap-2.5">
+                            <Link
+                              to={`/track/${ord._id}?table=${tableParam}`}
+                              onClick={() => setDrawerOpen(false)}
+                              className="text-burgundy-700 underline"
+                            >
+                              Track Live
+                            </Link>
+                            {isPaid ? (
+                              <Link
+                                to={`/receipt/${ord._id}?table=${tableParam}`}
+                                onClick={() => setDrawerOpen(false)}
+                                className="px-2.5 py-1 rounded-lg bg-fresh/15 text-fresh"
+                              >
+                                Receipt
+                              </Link>
+                            ) : ord.status !== 'CANCELLED' ? (
+                              <Link
+                                to={`/bill/${ord._id}?table=${tableParam}`}
+                                onClick={() => setDrawerOpen(false)}
+                                className="px-2.5 py-1 rounded-lg bg-saffron-500 text-charcoal"
+                              >
+                                Bill & Pay
+                              </Link>
+                            ) : null}
+                          </div>
+                        </div>
                       </div>
-                      <p className="text-xs text-charcoal/75 mt-1">
-                        {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                      </p>
-                      <div className="flex items-center justify-between text-[11px] font-bold mt-2 text-charcoal">
-                        <span>₹{ord.totalAmount}</span>
-                        <span className="text-burgundy-700 underline">Track Live →</span>
-                      </div>
-                    </Link>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

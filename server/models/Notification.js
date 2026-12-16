@@ -20,7 +20,7 @@ const NotificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['order', 'kot', 'table', 'reservation', 'inventory', 'billing', 'waiter_request'],
+      enum: ['order', 'kot', 'table', 'reservation', 'inventory', 'billing', 'payment', 'waiter_request'],
       default: 'order',
     },
     tableNumber: {

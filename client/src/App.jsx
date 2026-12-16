@@ -5,8 +5,12 @@ import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Landing from './pages/Landing';
 import Menu from './pages/Menu';
+import CheckoutPage from './pages/CheckoutPage';
 import Reservations from './pages/Reservations';
 import OrderTracking from './pages/OrderTracking';
+import BillPage from './pages/BillPage';
+import DemoPaymentPage from './pages/DemoPaymentPage';
+import ReceiptPage from './pages/ReceiptPage';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
@@ -26,7 +30,12 @@ function App() {
             <Route path="/" element={<Landing />} />
             <Route path="/menu" element={<Menu />} />
             <Route path="/menu/:tableId" element={<Menu />} />
+            <Route path="/checkout" element={<CheckoutPage />} />
+            <Route path="/my-orders" element={<OrderTracking />} />
             <Route path="/track/:orderId" element={<OrderTracking />} />
+            <Route path="/bill/:orderId" element={<BillPage />} />
+            <Route path="/pay/:orderId" element={<DemoPaymentPage />} />
+            <Route path="/receipt/:receiptId" element={<ReceiptPage />} />
             <Route path="/reservations" element={<Reservations />} />
 
             {/* Authentication */}

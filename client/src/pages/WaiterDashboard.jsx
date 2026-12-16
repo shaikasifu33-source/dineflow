@@ -4,6 +4,7 @@ import {
   Bell,
   CheckCircle2,
   ChefHat,
+  ClipboardList,
   CreditCard,
   LogOut,
   Plus,
@@ -17,6 +18,7 @@ import {
 import api from '../services/api';
 import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
+import { getOrderStageLabel, ORDER_STAGES_META } from '../utils/orderStages';
 
 const TABLE_STATUS_COLORS = {
   Available: 'bg-fresh/15 text-fresh border-fresh/40',
@@ -30,8 +32,9 @@ const WaiterDashboard = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState('tables'); // tables | order | requests | billing
+  const [tab, setTab] = useState('tables'); // tables | orders | order | requests | billing
   const [tables, setTables] = useState([]);
+  const [orders, setOrders] = useState([]);
   const [menu, setMenu] = useState([]);
   const [kots, setKots] = useState([]);
   const [bills, setBills] = useState([]);
@@ -51,12 +54,13 @@ const WaiterDashboard = () => {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [tblRes, menuRes, kotRes, billRes, reqRes] = await Promise.all([
+      const [tblRes, menuRes, kotRes, billRes, reqRes, ordRes] = await Promise.all([
         api.get('/tables'),
         api.get('/menu?availableOnly=true'),
         api.get('/kots'),
         api.get('/bills'),
         api.get('/waiter-requests'),
+        api.get('/orders'),
       ]);
       const tblList = tblRes.data?.data || [];
       setTables(tblList);
@@ -67,6 +71,7 @@ const WaiterDashboard = () => {
       setKots(kotRes.data?.data || []);
       setBills(billRes.data?.data || []);
       setWaiterRequests(reqRes.data?.data || []);
+      setOrders(ordRes.data?.data || []);
     } catch (err) {
       console.error('Failed to load waiter workspace', err);
     }
@@ -74,6 +79,7 @@ const WaiterDashboard = () => {
 
   useEffect(() => {
     loadWorkspace();
+    const pollTimer = setInterval(loadWorkspace, 15000);
     connectStaffSocket('waiter');
 
     const handleKotReady = ({ kot }) => {
@@ -92,6 +98,17 @@ const WaiterDashboard = () => {
       loadWorkspace();
     };
 
+    const handlePendingPayment = ({ order, payment }) => {
+      if (order?.orderNumber) {
+        setNotice(
+          `PAYMENT VERIFICATION NEEDED · ${order.orderNumber} (Table ${String(
+            order.tableNumber
+          ).padStart(2, '0')}) · ${payment?.method || 'UPI'} ₹${order.totalAmount}`
+        );
+      }
+      loadWorkspace();
+    };
+
     const handleRefresh = () => loadWorkspace();
 
     socket.on('kot:statusUpdated', handleKotReady);
@@ -101,11 +118,14 @@ const WaiterDashboard = () => {
     socket.on('order:created', handleRefresh);
     socket.on('order-status-updated', handleRefresh);
     socket.on('bill:paid', handleRefresh);
+    socket.on('payment:pending', handlePendingPayment);
+    socket.on('payment:verified', handleRefresh);
     socket.on('waiter-request-created', handleNewWaiterRequest);
     socket.on('waiter-request-accepted', handleRefresh);
     socket.on('waiter-request-completed', handleRefresh);
 
     return () => {
+      clearInterval(pollTimer);
       socket.off('kot:statusUpdated', handleKotReady);
       socket.off('table-status-updated', handleRefresh);
       socket.off('table:updated', handleRefresh);
@@ -113,6 +133,8 @@ const WaiterDashboard = () => {
       socket.off('order:created', handleRefresh);
       socket.off('order-status-updated', handleRefresh);
       socket.off('bill:paid', handleRefresh);
+      socket.off('payment:pending', handlePendingPayment);
+      socket.off('payment:verified', handleRefresh);
       socket.off('waiter-request-created', handleNewWaiterRequest);
       socket.off('waiter-request-accepted', handleRefresh);
       socket.off('waiter-request-completed', handleRefresh);
@@ -134,6 +156,16 @@ const WaiterDashboard = () => {
       loadWorkspace();
     } catch (err) {
       setNotice(err.response?.data?.message || 'Could not update order status.');
+    }
+  };
+
+  const handleConfirmOrderPayment = async (orderId) => {
+    try {
+      await api.patch(`/orders/${orderId}/payment`, { paymentStatus: 'Paid' });
+      setNotice('Payment confirmed and receipt generated.');
+      loadWorkspace();
+    } catch (err) {
+      setNotice(err.response?.data?.message || 'Could not confirm payment.');
     }
   };
 
@@ -270,6 +302,13 @@ const WaiterDashboard = () => {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: 'tables', label: 'Floor & Tables', icon: Users },
+            {
+              id: 'orders',
+              label: `Orders (${
+                orders.filter((o) => !['COMPLETED', 'CANCELLED'].includes(o.status)).length
+              })`,
+              icon: ClipboardList,
+            },
             { id: 'order', label: 'Take Order', icon: Plus },
             {
               id: 'requests',
@@ -378,7 +417,16 @@ const WaiterDashboard = () => {
                             {tbl.currentOrder.orderNumber} · ₹{tbl.currentOrder.totalAmount || tbl.currentOrder.subtotal}
                           </p>
                           <p className="text-charcoal/70">
-                            Status: <strong>{tbl.currentOrder.status}</strong>
+                            Status: <strong>{getOrderStageLabel(tbl.currentOrder.status)}</strong> ·{' '}
+                            <span
+                              className={
+                                tbl.currentOrder.paymentStatus === 'Paid'
+                                  ? 'text-fresh font-bold'
+                                  : 'text-amber-700 font-bold'
+                              }
+                            >
+                              {tbl.currentOrder.paymentStatus || 'Pending'}
+                            </span>
                           </p>
                           {tbl.currentOrder.status === 'FOOD READY' && (
                             <button
@@ -400,6 +448,17 @@ const WaiterDashboard = () => {
                               className="w-full py-1 rounded-lg bg-fresh text-white text-[11px] font-bold"
                             >
                               Mark Served
+                            </button>
+                          )}
+                          {tbl.currentOrder.status === 'SERVED' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOrderStageUpdate(tbl.currentOrder._id, 'COMPLETED')
+                              }
+                              className="w-full py-1 rounded-lg bg-burgundy-700 text-cream text-[11px] font-bold"
+                            >
+                              Mark Completed
                             </button>
                           )}
                         </div>
@@ -482,6 +541,107 @@ const WaiterDashboard = () => {
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB 1B: INCOMING & ACTIVE ORDERS */}
+        {tab === 'orders' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold font-display">Incoming & Active Table Orders</h2>
+              <button
+                type="button"
+                onClick={loadWorkspace}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-burgundy-700/15 text-xs font-bold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            {orders.length === 0 ? (
+              <div className="bg-white rounded-2xl p-8 text-center text-xs text-charcoal/60 border border-burgundy-700/10">
+                No orders yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {orders.map((ord) => (
+                  <div
+                    key={ord._id}
+                    className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-base text-burgundy-700">
+                          {ord.orderNumber}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-charcoal text-cream text-xs font-bold">
+                          Table {String(ord.tableNumber).padStart(2, '0')}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            ord.paymentStatus === 'Paid'
+                              ? 'bg-fresh/15 text-fresh'
+                              : 'bg-saffron-500/20 text-saffron-700'
+                          }`}
+                        >
+                          {ord.paymentMethod === 'Dummy UPI'
+                            ? 'Dummy UPI (Demo)'
+                            : ord.paymentMethod || 'Pay at Counter'}{' '}
+                          · {ord.paymentStatus || 'Pending'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-sm text-burgundy-700">
+                          ₹{ord.totalAmount}
+                        </span>
+                        {ord.paymentStatus !== 'Paid' && (
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmOrderPayment(ord._id)}
+                            className="px-3 py-1 rounded-lg bg-fresh text-white text-xs font-bold"
+                          >
+                            {ord.paymentStatus === 'CASH PENDING'
+                              ? 'Confirm Cash Received'
+                              : ['UPI', 'UPI QR Code', 'UPI ID'].includes(ord.paymentMethod)
+                              ? 'Verify UPI Paid'
+                              : 'Mark Paid'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateBill(ord._id)}
+                          className="px-3 py-1 rounded-lg bg-saffron-500 text-charcoal text-xs font-bold"
+                        >
+                          Bill
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-charcoal/75">
+                      {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                    </p>
+
+                    <div className="flex flex-wrap gap-1.5 pt-2 border-t border-cream-200">
+                      {ORDER_STAGES_META.map((st) => (
+                        <button
+                          key={st.key}
+                          type="button"
+                          onClick={() => handleOrderStageUpdate(ord._id, st.key)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                            ord.status === st.key
+                              ? 'bg-fresh text-white shadow-sm'
+                              : 'bg-cream-100 hover:bg-cream-200 text-charcoal/80'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -770,8 +930,8 @@ const WaiterDashboard = () => {
                       <label className="block text-xs font-bold uppercase text-charcoal/65">
                         Select Payment Method
                       </label>
-                      <div className="grid grid-cols-3 gap-2.5">
-                        {['Cash', 'Card', 'UPI'].map((m) => (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {['Cash', 'Card', 'UPI', 'Dummy UPI'].map((m) => (
                           <button
                             key={m}
                             type="button"
@@ -796,9 +956,23 @@ const WaiterDashboard = () => {
                       </button>
                     </div>
                   ) : (
-                    <div className="p-3.5 rounded-xl bg-fresh/15 text-fresh font-bold text-xs flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Bill Paid & Table Marked Available</span>
+                    <div className="p-3.5 rounded-xl bg-fresh/15 text-fresh font-bold text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Bill Paid</span>
+                      </span>
+                      {activeBill.order && (
+                        <Link
+                          to={`/receipt/${activeBill.order}${
+                            activeBill.uniqueTableId
+                              ? `?table=${encodeURIComponent(activeBill.uniqueTableId)}`
+                              : ''
+                          }`}
+                          className="px-3 py-1 rounded-lg bg-fresh text-white font-bold"
+                        >
+                          View Receipt →
+                        </Link>
+                      )}
                     </div>
                   )}
                 </div>

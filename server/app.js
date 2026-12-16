@@ -15,8 +15,12 @@ import billingRoutes from './routes/billingRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import waiterRequestRoutes from './routes/waiterRequestRoutes.js';
 import { notFound, errorHandler } from './middleware/errorMiddleware.js';
+import { corsOriginValidator } from './config/cors.js';
 
 const app = express();
+
+// Trust reverse proxy headers (Render, Nginx, etc.) for accurate rate limiting & client IP
+app.set('trust proxy', 1);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,7 +48,7 @@ app.use('/api', apiLimiter);
 // Cross-Origin Resource Sharing (CORS)
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: corsOriginValidator,
     credentials: true,
   })
 );

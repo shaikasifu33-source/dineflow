@@ -161,13 +161,33 @@ const OrderSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['Pay at Counter', 'Cash', 'Card', 'UPI'],
+      enum: [
+        'Pay at Counter',
+        'Cash',
+        'Cash at Counter',
+        'Card',
+        'UPI',
+        'UPI QR Code',
+        'UPI ID',
+        'Dummy UPI',
+        'Demo Payment',
+      ],
       default: 'Pay at Counter',
     },
     paymentStatus: {
       type: String,
-      enum: ['Pending', 'Paid', 'Failed', 'Refunded'],
+      enum: ['Pending', 'CASH PENDING', 'Paid', 'Failed', 'Cancelled', 'Refunded'],
       default: 'Pending',
+      index: true,
+    },
+    kitchenConfirmed: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+    idempotencyKey: {
+      type: String,
+      default: '',
       index: true,
     },
     source: {

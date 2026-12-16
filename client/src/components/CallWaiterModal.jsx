@@ -11,14 +11,16 @@ import api from '../services/api';
 import socket, { connectTableSocket } from '../utils/socket';
 
 const ASSISTANCE_OPTIONS = [
-  'Need assistance',
-  'Need drinking water',
-  'Need extra plates or spoons',
-  'Need cutlery',
-  'Need menu assistance',
-  'Need bill',
-  'Other assistance',
+  'Call Waiter',
+  'Request Water',
+  'Extra Plates',
+  'Cutlery',
+  'Tissue',
+  'Request Bill',
+  'Other Assistance',
 ];
+
+const ACTIVE_STATUSES = ['Pending', 'Accepted', 'Waiter Assigned', 'In Progress'];
 
 export const CallWaiterModal = ({
   isOpen,
@@ -29,7 +31,8 @@ export const CallWaiterModal = ({
 }) => {
   const [selectedType, setSelectedType] = useState(ASSISTANCE_OPTIONS[0]);
   const [message, setMessage] = useState('');
-  const [activeRequest, setActiveRequest] = useState(null);
+  const [activeRequests, setActiveRequests] = useState([]);
+  const [recentRequests, setRecentRequests] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -40,9 +43,11 @@ export const CallWaiterModal = ({
     setLoading(true);
     try {
       const res = await api.get(`/waiter-requests/table/${validatedTable.uniqueTableId}`);
-      const active = res.data?.data?.activeRequest || null;
-      setActiveRequest(active);
-      onActiveRequestChange?.(active);
+      const data = res.data?.data || {};
+      const activeList = data.activeRequests || (data.activeRequest ? [data.activeRequest] : []);
+      setActiveRequests(activeList);
+      setRecentRequests(data.recentRequests || []);
+      onActiveRequestChange?.(activeList[0] || null);
     } catch {
       // Ignore transient errors
     } finally {
@@ -58,17 +63,13 @@ export const CallWaiterModal = ({
     const handleRequestUpdate = (reqDoc) => {
       if (reqDoc?.uniqueTableId !== validatedTable.uniqueTableId) return;
       if (['Completed', 'Cancelled'].includes(reqDoc.status)) {
-        setActiveRequest(null);
         setFeedback(
           reqDoc.status === 'Completed'
             ? `Your "${reqDoc.requestType}" request has been completed!`
-            : 'Your previous waiter request was cancelled.'
+            : `Your "${reqDoc.requestType}" request was cancelled.`
         );
-        onActiveRequestChange?.(null);
-      } else {
-        setActiveRequest(reqDoc);
-        onActiveRequestChange?.(reqDoc);
       }
+      fetchActiveRequest();
     };
 
     socket.on('waiter-request-created', handleRequestUpdate);
@@ -80,12 +81,11 @@ export const CallWaiterModal = ({
       socket.off('waiter-request-accepted', handleRequestUpdate);
       socket.off('waiter-request-completed', handleRequestUpdate);
     };
-  }, [validatedTable?.uniqueTableId, fetchActiveRequest, onActiveRequestChange]);
+  }, [validatedTable?.uniqueTableId, fetchActiveRequest]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitRequest = async (typeToSend, noteToSend = '') => {
     if (!validatedTable?.uniqueTableId) return;
     setError('');
     setFeedback('');
@@ -95,33 +95,32 @@ export const CallWaiterModal = ({
       const res = await api.post('/waiter-requests', {
         uniqueTableId: validatedTable.uniqueTableId,
         customerSessionId,
-        requestType: selectedType,
-        message: message.trim(),
+        requestType: typeToSend,
+        message: noteToSend.trim(),
       });
-      setActiveRequest(res.data?.data || null);
-      onActiveRequestChange?.(res.data?.data || null);
       setMessage('');
       setFeedback(
-        res.data?.message || 'Your request has been sent! A waiter will assist you shortly.'
+        res.data?.message || `"${typeToSend}" sent! A waiter will assist you shortly.`
       );
+      await fetchActiveRequest();
     } catch (err) {
-      const existing = err.response?.data?.data;
-      if (err.response?.status === 409 && existing) {
-        setActiveRequest(existing);
-        onActiveRequestChange?.(existing);
-      }
       setError(
-        err.response?.data?.message || 'Unable to send waiter request. Please try again.'
+        err.response?.data?.message || 'Unable to send service request. Please try again.'
       );
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitRequest(selectedType, message);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-cream rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-burgundy-700/15">
-        <div className="bg-charcoal text-cream px-5 py-4 flex items-center justify-between">
+      <div className="bg-cream rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-burgundy-700/15">
+        <div className="bg-charcoal text-cream px-5 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-saffron-500 text-charcoal flex items-center justify-center">
               <Bell className="w-5 h-5" />
@@ -131,7 +130,7 @@ export const CallWaiterModal = ({
                 Table Service Assistance
               </p>
               <h3 className="text-base font-bold font-display">
-                Call Waiter · {validatedTable?.label}
+                Waiter Service · {validatedTable?.label}
               </h3>
             </div>
           </div>
@@ -145,7 +144,7 @@ export const CallWaiterModal = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto">
           {feedback && (
             <div className="p-3.5 rounded-2xl bg-fresh/15 border border-fresh/40 text-charcoal text-xs font-semibold flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-fresh shrink-0 mt-0.5" />
@@ -159,97 +158,130 @@ export const CallWaiterModal = ({
             </div>
           )}
 
-          {loading ? (
-            <div className="py-8 flex items-center justify-center gap-2 text-xs text-charcoal/70">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Checking table assistance status...</span>
-            </div>
-          ) : activeRequest ? (
-            <div className="bg-white rounded-2xl p-5 border border-burgundy-700/15 space-y-3.5 shadow-card-soft">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-burgundy-700">
-                  {activeRequest.requestId}
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-saffron-500/20 text-saffron-700">
-                  <span className="w-1.5 h-1.5 rounded-full bg-saffron-500 animate-pulse" />
-                  {activeRequest.status}
-                </span>
-              </div>
-
-              <div>
-                <p className="text-sm font-bold text-charcoal">{activeRequest.requestType}</p>
-                {activeRequest.message && (
-                  <p className="text-xs text-charcoal/70 mt-1">"{activeRequest.message}"</p>
-                )}
-              </div>
-
-              {activeRequest.assignedStaffName && (
-                <div className="p-2.5 rounded-xl bg-fresh/10 border border-fresh/30 flex items-center gap-2 text-xs font-semibold text-charcoal">
-                  <UserCheck className="w-4 h-4 text-fresh shrink-0" />
-                  <span>Assigned Waiter: {activeRequest.assignedStaffName}</span>
-                </div>
-              )}
-
-              <div className="flex items-center gap-1.5 text-[11px] text-charcoal/60 pt-1 border-t border-cream-200">
-                <Clock className="w-3.5 h-3.5" />
-                <span>
-                  Sent at{' '}
-                  {new Date(activeRequest.createdAt).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}{' '}
-                  · You can submit another request once this one is completed.
-                </span>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-2">
-                  Select Assistance Option
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {ASSISTANCE_OPTIONS.map((option) => (
+          {/* Service Request Form */}
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-2">
+                Select Service Request
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {ASSISTANCE_OPTIONS.map((option) => {
+                  const isAlreadyActive = activeRequests.some(
+                    (r) => r.requestType === option
+                  );
+                  return (
                     <button
                       key={option}
                       type="button"
                       onClick={() => setSelectedType(option)}
-                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold text-left border transition-all ${
+                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold text-left border transition-all flex items-center justify-between gap-1 ${
                         selectedType === option
                           ? 'bg-burgundy-700 text-cream border-burgundy-700 shadow-warm'
                           : 'bg-white text-charcoal border-burgundy-700/15 hover:bg-cream-200'
                       }`}
                     >
-                      {option}
+                      <span>{option}</span>
+                      {isAlreadyActive && (
+                        <span className="w-2 h-2 rounded-full bg-saffron-400 shrink-0" title="Active" />
+                      )}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-1.5">
-                  Additional Note (Optional)
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={300}
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="e.g., 2 glasses of warm water, extra spoons..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-burgundy-700/15 text-xs text-charcoal resize-none focus:outline-none focus:ring-2 focus:ring-burgundy-700"
-                />
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-charcoal/65 mb-1.5">
+                Additional Note (Optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="e.g., 2 glasses of warm water, extra napkins..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-burgundy-700/15 text-xs text-charcoal resize-none focus:outline-none focus:ring-2 focus:ring-burgundy-700"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-saffron-500 to-burgundy-700 text-cream font-bold text-sm shadow-glow-amber hover:brightness-110 disabled:opacity-50 transition-all inline-flex items-center justify-center gap-2"
+            >
+              <Bell className="w-4 h-4" />
+              <span>{submitting ? 'Sending Request...' : `Send "${selectedType}"`}</span>
+            </button>
+          </form>
+
+          {/* Live Service Request Status List */}
+          <div className="pt-3 border-t border-burgundy-700/15 space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-charcoal/65">
+              Your Table Request Status
+            </p>
+            {loading ? (
+              <div className="py-4 flex items-center justify-center gap-2 text-xs text-charcoal/70">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Checking table assistance status...</span>
               </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-saffron-500 to-burgundy-700 text-cream font-bold text-sm shadow-glow-amber hover:brightness-110 disabled:opacity-50 transition-all inline-flex items-center justify-center gap-2"
-              >
-                <Bell className="w-4 h-4" />
-                <span>{submitting ? 'Sending Request...' : 'Send Request to Waiter'}</span>
-              </button>
-            </form>
-          )}
+            ) : recentRequests.length === 0 ? (
+              <p className="text-xs text-charcoal/60">
+                No service requests sent in this session yet.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {recentRequests.slice(0, 6).map((reqDoc) => {
+                  const isActive = ACTIVE_STATUSES.includes(reqDoc.status);
+                  return (
+                    <div
+                      key={reqDoc._id}
+                      className={`bg-white rounded-2xl p-3.5 border space-y-1.5 ${
+                        isActive ? 'border-saffron-500/60' : 'border-burgundy-700/10 opacity-80'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-charcoal">
+                          {reqDoc.requestType}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                            reqDoc.status === 'Completed'
+                              ? 'bg-fresh/15 text-fresh'
+                              : isActive
+                              ? 'bg-saffron-500/20 text-saffron-700'
+                              : 'bg-charcoal/10 text-charcoal/70'
+                          }`}
+                        >
+                          {isActive && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-saffron-500 animate-pulse" />
+                          )}
+                          {reqDoc.status}
+                        </span>
+                      </div>
+                      {reqDoc.message && (
+                        <p className="text-[11px] text-charcoal/70">"{reqDoc.message}"</p>
+                      )}
+                      <div className="flex items-center justify-between text-[10px] text-charcoal/55">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {new Date(reqDoc.createdAt).toLocaleTimeString('en-IN', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {reqDoc.assignedStaffName && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-fresh">
+                            <UserCheck className="w-3 h-3" />
+                            {reqDoc.assignedStaffName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

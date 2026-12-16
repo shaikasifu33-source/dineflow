@@ -5,7 +5,11 @@ import Category from '../models/Category.js';
 import MenuItem from '../models/MenuItem.js';
 import Table from '../models/Table.js';
 import Inventory from '../models/Inventory.js';
-import { createUniqueTableId, generateTableQR } from './qrGenerator.js';
+import {
+  createUniqueTableId,
+  generateTableQR,
+  getPublicClientBaseUrl,
+} from './qrGenerator.js';
 
 dotenv.config();
 
@@ -600,18 +604,22 @@ export const seedDatabase = async () => {
     }
   }
 
-  // Backfill any other custom tables that lack uniqueTableId
-  const legacyTables = await Table.find({
-    $or: [{ uniqueTableId: { $exists: false } }, { uniqueTableId: '' }, { uniqueTableId: null }],
-  });
-  for (const tbl of legacyTables) {
-    const uniqueTableId = createUniqueTableId(tbl.tableNumber);
-    const qr = await generateTableQR(uniqueTableId, tbl.qrVersion || 1);
-    tbl.uniqueTableId = qr.uniqueTableId;
-    tbl.qrTargetUrl = qr.qrTargetUrl;
-    tbl.qrCodeDataUrl = qr.qrCodeDataUrl;
-    tbl.qrGeneratedAt = qr.qrGeneratedAt;
-    await tbl.save();
+  // Backfill any other custom tables that lack uniqueTableId, and sync QR target URLs
+  // to PUBLIC_CLIENT_URL / CLIENT_URL while preserving each table's existing uniqueTableId
+  const publicBaseUrl = getPublicClientBaseUrl();
+  const allTables = await Table.find();
+  for (const tbl of allTables) {
+    const needsUniqueId = !tbl.uniqueTableId;
+    const uniqueTableId = tbl.uniqueTableId || createUniqueTableId(tbl.tableNumber);
+    const expectedUrl = `${publicBaseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
+    if (needsUniqueId || tbl.qrTargetUrl !== expectedUrl || !tbl.qrCodeDataUrl) {
+      const qr = await generateTableQR(uniqueTableId, tbl.qrVersion || 1);
+      tbl.uniqueTableId = qr.uniqueTableId;
+      tbl.qrTargetUrl = qr.qrTargetUrl;
+      tbl.qrCodeDataUrl = qr.qrCodeDataUrl;
+      tbl.qrGeneratedAt = qr.qrGeneratedAt;
+      await tbl.save();
+    }
   }
 
   // 5. Seed Inventory

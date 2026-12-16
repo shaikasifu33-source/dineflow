@@ -33,6 +33,13 @@ const WaiterRequestSchema = new mongoose.Schema(
     requestType: {
       type: String,
       enum: [
+        'Call Waiter',
+        'Request Water',
+        'Extra Plates',
+        'Cutlery',
+        'Tissue',
+        'Request Bill',
+        'Other Assistance',
         'Need assistance',
         'Need drinking water',
         'Need extra plates or spoons',

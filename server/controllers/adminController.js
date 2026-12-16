@@ -183,14 +183,16 @@ export const getAdminOverview = async (req, res, next) => {
           $in: ['ORDER PLACED', 'ORDER ACCEPTED', 'FOOD PREPARING', 'FOOD READY', 'OUT FOR SERVING'],
         },
       }),
-      Order.countDocuments({ status: 'SERVED' }),
+      Order.countDocuments({ status: { $in: ['SERVED', 'COMPLETED'] } }),
       Payment.find({
         createdAt: { $gte: startOfToday },
         status: { $in: ['Paid', 'Completed'] },
       }),
       Payment.find({ status: { $in: ['Paid', 'Completed'] } })
+        .populate('order', 'orderNumber status')
+        .populate('bill', 'billNumber')
         .sort({ createdAt: -1 })
-        .limit(10),
+        .limit(20),
       Table.find().sort({ tableNumber: 1 }),
       MenuItem.countDocuments(),
       MenuItem.countDocuments({ isAvailable: true }),
@@ -227,11 +229,25 @@ export const getAdminOverview = async (req, res, next) => {
     ]);
 
     const todayRevenue = todayPayments.reduce((sum, p) => sum + p.amount, 0);
-    const totalRevenueResult = await Payment.aggregate([
-      { $match: { status: { $in: ['Paid', 'Completed'] } } },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
+    const [totalRevenueResult, simulatedRevenueResult] = await Promise.all([
+      Payment.aggregate([
+        { $match: { status: { $in: ['Paid', 'Completed'] } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]),
+      Payment.aggregate([
+        {
+          $match: {
+            status: { $in: ['Paid', 'Completed'] },
+            $or: [{ isSimulated: true }, { method: { $in: ['Dummy UPI', 'Demo Payment'] } }],
+          },
+        },
+        { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
+      ]),
     ]);
     const totalRevenue = totalRevenueResult[0]?.total || 0;
+    const simulatedDemoRevenue = simulatedRevenueResult[0]?.total || 0;
+    const simulatedDemoCount = simulatedRevenueResult[0]?.count || 0;
+    const counterRevenue = Math.max(0, totalRevenue - simulatedDemoRevenue);
 
     // Last 7 days daily sales chart from MongoDB
     const sevenDaysAgo = new Date();
@@ -266,6 +282,9 @@ export const getAdminOverview = async (req, res, next) => {
         metrics: {
           todayRevenue,
           totalRevenue,
+          simulatedDemoRevenue,
+          simulatedDemoCount,
+          counterRevenue,
           totalOrders,
           pendingOrders,
           completedOrders,

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowRight,
   BellRing,
   CheckCircle2,
   ChefHat,
@@ -13,14 +12,18 @@ import {
 import api from '../services/api';
 import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
+import { getOrderStageLabel } from '../utils/orderStages';
 
 const COLUMNS = ['Pending', 'Preparing', 'Ready', 'Served'];
 
-const NEXT_STATUS = {
-  Pending: { next: 'Preparing', label: 'Start Preparing' },
-  Preparing: { next: 'Ready', label: 'Mark Ready' },
-  Ready: { next: 'Served', label: 'Mark Served' },
-};
+const KITCHEN_STATUS_BUTTONS = [
+  { status: 'ORDER ACCEPTED', label: 'Accept Order' },
+  { status: 'FOOD PREPARING', label: 'Preparing' },
+  { status: 'FOOD READY', label: 'Ready for Serving' },
+  { status: 'OUT FOR SERVING', label: 'Out for Serving' },
+  { status: 'SERVED', label: 'Served' },
+  { status: 'COMPLETED', label: 'Completed' },
+];
 
 const KitchenDashboard = () => {
   const { user, logout } = useAuth();
@@ -28,15 +31,19 @@ const KitchenDashboard = () => {
 
   const [kots, setKots] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState('');
   const [liveAlert, setLiveAlert] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [nowMs, setNowMs] = useState(Date.now());
 
   const fetchKots = useCallback(async () => {
     try {
       const res = await api.get('/kots');
       setKots(res.data?.data || []);
+      setErrorMsg('');
     } catch (err) {
       console.error('Failed to load KOTs', err);
+      setErrorMsg(err.response?.data?.message || 'Failed to load kitchen orders from MongoDB.');
     } finally {
       setLoading(false);
     }
@@ -45,11 +52,16 @@ const KitchenDashboard = () => {
   useEffect(() => {
     fetchKots();
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    const pollTimer = setInterval(fetchKots, 10000);
 
     connectStaffSocket('kitchen');
 
     const onNewKot = (kot) => {
-      setLiveAlert(`New ${kot.kotNumber} received for Table ${String(kot.tableNumber).padStart(2, '0')}!`);
+      setLiveAlert(
+        `New Order ${kot.orderNumber || ''} (${kot.kotNumber}) received for Table ${String(
+          kot.tableNumber
+        ).padStart(2, '0')}!`
+      );
       fetchKots();
     };
 
@@ -59,30 +71,74 @@ const KitchenDashboard = () => {
 
     socket.on('kot:created', onNewKot);
     socket.on('new-order', onKotUpdate);
+    socket.on('order:created', onKotUpdate);
     socket.on('kot:statusUpdated', onKotUpdate);
     socket.on('order-status-updated', onKotUpdate);
+    socket.on('bill:paid', onKotUpdate);
 
     return () => {
       clearInterval(timer);
+      clearInterval(pollTimer);
       socket.off('kot:created', onNewKot);
       socket.off('new-order', onKotUpdate);
+      socket.off('order:created', onKotUpdate);
       socket.off('kot:statusUpdated', onKotUpdate);
       socket.off('order-status-updated', onKotUpdate);
+      socket.off('bill:paid', onKotUpdate);
     };
   }, [fetchKots]);
 
-  const handleStatusChange = async (kotId, nextStatus) => {
+  const handleOrderStageUpdate = async (kot, nextStage) => {
+    if (updatingId) return;
+    setUpdatingId(`${kot._id}-${nextStage}`);
+    setErrorMsg('');
     try {
-      await api.patch(`/kots/${kotId}/status`, { status: nextStatus });
-      fetchKots();
+      if (kot.order?._id) {
+        await api.patch(`/orders/${kot.order._id}/status`, { status: nextStage });
+      } else {
+        const fallbackMap = {
+          'ORDER ACCEPTED': 'Pending',
+          'FOOD PREPARING': 'Preparing',
+          'FOOD READY': 'Ready',
+          'OUT FOR SERVING': 'Ready',
+          SERVED: 'Served',
+          COMPLETED: 'Served',
+        };
+        await api.patch(`/kots/${kot._id}/status`, {
+          status: fallbackMap[nextStage] || 'Pending',
+        });
+      }
+      await fetchKots();
     } catch (err) {
-      console.error('Failed to update KOT status', err);
+      console.error('Failed to update order stage', err);
+      setErrorMsg(err.response?.data?.message || 'Could not update order status.');
+    } finally {
+      setUpdatingId('');
     }
   };
 
   const formatElapsed = (createdAt) => {
     const mins = Math.max(0, Math.floor((nowMs - new Date(createdAt).getTime()) / 60000));
     return `${mins}m`;
+  };
+
+  const formatOrderTime = (kot) => {
+    if (kot.order?.orderTime) return kot.order.orderTime;
+    const dt = kot.order?.createdAt || kot.createdAt;
+    return new Date(dt).toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
+
+  const getPaymentBadgeStyle = (paymentStatus) => {
+    if (paymentStatus === 'Paid') return 'bg-fresh/25 text-emerald-300';
+    if (paymentStatus === 'CASH PENDING') return 'bg-amber-400/25 text-amber-200';
+    if (paymentStatus === 'Failed' || paymentStatus === 'Cancelled') {
+      return 'bg-burgundy-700/60 text-cream';
+    }
+    return 'bg-white/10 text-cream/75';
   };
 
   return (
@@ -154,6 +210,15 @@ const KitchenDashboard = () => {
         </div>
       )}
 
+      {errorMsg && (
+        <div className="bg-burgundy-700 text-cream px-4 sm:px-6 py-2.5 flex items-center justify-between text-xs font-bold">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* 4-Column KDS Kanban */}
       <main className="flex-1 p-4 sm:p-6">
         {loading ? (
@@ -193,26 +258,48 @@ const KitchenDashboard = () => {
                     {colTickets.length === 0 ? (
                       <div className="h-36 rounded-xl border border-dashed border-white/10 flex flex-col items-center justify-center text-xs text-cream/40 gap-2">
                         <UtensilsCrossed className="w-5 h-5" />
-                        <span>No {status} KOTs</span>
+                        <span>No {status} Orders</span>
                       </div>
                     ) : (
                       colTickets.map((kot) => {
-                        const action = NEXT_STATUS[kot.status];
+                        const orderStatus = kot.order?.status || 'ORDER PLACED';
+                        const paymentStatus = kot.order?.paymentStatus || 'Pending';
+                        const paymentMethod = kot.order?.paymentMethod || '';
+                        const specialInstructions =
+                          kot.specialInstructions || kot.order?.specialInstructions || '';
+
                         return (
                           <div
                             key={kot._id}
                             className="bg-charcoal-800 border border-white/10 rounded-xl p-4 space-y-3"
                           >
-                            <div className="flex items-start justify-between">
-                              <div>
-                                <span className="text-xs font-extrabold text-gold-400">
-                                  {kot.kotNumber} · {kot.orderNumber}
-                                </span>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-extrabold text-gold-400">
+                                    {kot.orderNumber} · {kot.kotNumber}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getPaymentBadgeStyle(
+                                      paymentStatus
+                                    )}`}
+                                  >
+                                    {paymentMethod ? `${paymentMethod} · ` : ''}
+                                    {paymentStatus}
+                                  </span>
+                                </div>
                                 <h3 className="text-lg font-bold text-cream">
                                   Table {String(kot.tableNumber).padStart(2, '0')}
                                 </h3>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-cream/70">
+                                  <span>Time: {formatOrderTime(kot)}</span>
+                                  <span>·</span>
+                                  <span className="font-bold text-saffron-400">
+                                    Status: {getOrderStageLabel(orderStatus)}
+                                  </span>
+                                </div>
                               </div>
-                              <span className="inline-flex items-center gap-1 text-xs text-cream/70 bg-black/30 px-2 py-1 rounded-lg">
+                              <span className="inline-flex items-center gap-1 text-xs text-cream/70 bg-black/30 px-2 py-1 rounded-lg shrink-0">
                                 <Clock className="w-3 h-3 text-saffron-400" />
                                 {formatElapsed(kot.createdAt)}
                               </span>
@@ -238,36 +325,37 @@ const KitchenDashboard = () => {
                               ))}
                             </ul>
 
-                            {kot.specialInstructions && (
+                            {specialInstructions && (
                               <div className="p-2.5 rounded-lg bg-gold-400/15 border border-gold-400/35 text-xs text-gold-300 font-medium">
-                                Special Note: {kot.specialInstructions}
+                                Special Note: {specialInstructions}
                               </div>
                             )}
 
-                            {action ? (
-                              <button
-                                type="button"
-                                onClick={() => handleStatusChange(kot._id, action.next)}
-                                className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all ${
-                                  kot.status === 'Pending'
-                                    ? 'bg-saffron-500 hover:bg-saffron-600 text-charcoal'
-                                    : kot.status === 'Preparing'
-                                    ? 'bg-fresh hover:bg-fresh-600 text-white'
-                                    : 'bg-burgundy-700 hover:bg-burgundy-600 text-cream'
-                                }`}
-                              >
-                                {kot.status === 'Ready' ? (
-                                  <CheckCircle2 className="w-4 h-4" />
-                                ) : (
-                                  <ArrowRight className="w-4 h-4" />
-                                )}
-                                <span>{action.label}</span>
-                              </button>
-                            ) : (
-                              <p className="text-[11px] text-center text-cream/45 pt-1">
-                                Completed · Served to Table
-                              </p>
-                            )}
+                            {/* 6 Required Kitchen Status Controls */}
+                            <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/10">
+                              {KITCHEN_STATUS_BUTTONS.map((btn) => {
+                                const isCurrent = orderStatus === btn.status;
+                                const isSaving = updatingId === `${kot._id}-${btn.status}`;
+                                return (
+                                  <button
+                                    key={btn.status}
+                                    type="button"
+                                    disabled={Boolean(updatingId)}
+                                    onClick={() => handleOrderStageUpdate(kot, btn.status)}
+                                    className={`py-2 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all ${
+                                      isCurrent
+                                        ? 'bg-fresh text-white shadow-sm ring-1 ring-emerald-300'
+                                        : 'bg-white/10 hover:bg-saffron-500 hover:text-charcoal text-cream/90'
+                                    }`}
+                                  >
+                                    {isCurrent && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                                    <span className="truncate">
+                                      {isSaving ? 'Saving...' : btn.label}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         );
                       })

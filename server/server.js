@@ -5,6 +5,7 @@ import app from './app.js';
 import connectDB from './config/db.js';
 import { initializeSocketIO } from './sockets/socketHandler.js';
 import { seedDatabase } from './utils/seed.js';
+import { corsOriginValidator } from './config/cors.js';
 
 dotenv.config();
 
@@ -13,7 +14,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: corsOriginValidator,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
   },

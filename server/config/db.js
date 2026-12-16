@@ -6,7 +6,18 @@ import mongoose from 'mongoose';
  */
 const connectDB = async () => {
   try {
-    const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/dineflow';
+    const mongoUri =
+      process.env.MONGO_URI ||
+      (process.env.NODE_ENV === 'production'
+        ? ''
+        : 'mongodb://127.0.0.1:27017/dineflow');
+
+    if (!mongoUri) {
+      throw new Error(
+        'MONGO_URI environment variable is required in production.'
+      );
+    }
+
     const conn = await mongoose.connect(mongoUri);
     console.log(`MongoDB Connected: ${conn.connection.host} (Database: ${conn.connection.name})`);
     return conn;

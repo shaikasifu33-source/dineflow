@@ -24,6 +24,11 @@ const BillSchema = new mongoose.Schema(
       required: true,
       unique: true,
     },
+    orderNumber: {
+      type: String,
+      default: '',
+      index: true,
+    },
     table: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Table',
@@ -32,6 +37,11 @@ const BillSchema = new mongoose.Schema(
     tableNumber: {
       type: Number,
       required: true,
+    },
+    uniqueTableId: {
+      type: String,
+      default: '',
+      index: true,
     },
     items: {
       type: [BillItemSchema],

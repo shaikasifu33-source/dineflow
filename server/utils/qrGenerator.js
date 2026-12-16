@@ -18,16 +18,20 @@ export const createTableSessionId = () => {
   return `sess-${crypto.randomBytes(8).toString('hex')}`;
 };
 
+export const getPublicClientBaseUrl = () => {
+  const rawBase =
+    process.env.PUBLIC_CLIENT_URL ||
+    (process.env.CLIENT_URL ? String(process.env.CLIENT_URL).split(',')[0] : '') ||
+    'http://localhost:5173';
+  return String(rawBase).trim().replace(/\/+$/, '');
+};
+
 /**
  * Generates a unique QR code PNG Data URL for a specific restaurant table
  * using its unpredictable uniqueTableId.
  */
 export const generateTableQR = async (uniqueTableId, version = 1) => {
-  const baseUrl = (
-    process.env.PUBLIC_CLIENT_URL ||
-    process.env.CLIENT_URL ||
-    'http://localhost:5173'
-  ).replace(/\/+$/, '');
+  const baseUrl = getPublicClientBaseUrl();
 
   const qrTargetUrl = `${baseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
 

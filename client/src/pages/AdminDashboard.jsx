@@ -16,10 +16,12 @@ import {
   Bell,
   CalendarCheck,
   CheckCircle2,
+  CreditCard,
   Download,
   Edit3,
   ExternalLink,
   FileDown,
+  FileText,
   FolderKanban,
   LayoutDashboard,
   LogOut,
@@ -28,8 +30,10 @@ import {
   Plus,
   Printer,
   QrCode,
+  Receipt,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   Upload,
   Users,
@@ -42,10 +46,12 @@ import api from '../services/api';
 import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
 import { resolveFoodImage } from '../utils/imageUrl';
+import { getOrderStageLabel } from '../utils/orderStages';
 
 const NAV_TABS = [
   { id: 'overview', label: 'Overview & Sales', icon: LayoutDashboard },
   { id: 'orders', label: 'Orders & Status', icon: FolderKanban },
+  { id: 'payments', label: 'Payments & Receipts', icon: CreditCard },
   { id: 'waiterRequests', label: 'Waiter Requests', icon: Bell },
   { id: 'tables', label: 'Tables & QR Codes', icon: QrCode },
   { id: 'menu', label: 'Menu & Categories', icon: UtensilsCrossed },
@@ -62,6 +68,7 @@ const ORDER_STATUS_LIST = [
   'FOOD READY',
   'OUT FOR SERVING',
   'SERVED',
+  'COMPLETED',
   'CANCELLED',
 ];
 
@@ -108,6 +115,10 @@ const AdminDashboard = () => {
   const [staffList, setStaffList] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [receipts, setReceipts] = useState([]);
+  const [selectedReceiptModal, setSelectedReceiptModal] = useState(null);
+  const [paymentFilter, setPaymentFilter] = useState('all'); // all | simulated | paid
   const [waiterRequests, setWaiterRequests] = useState([]);
   const [inventory, setInventory] = useState([]);
 
@@ -168,17 +179,20 @@ const AdminDashboard = () => {
 
   const loadAllAdminData = useCallback(async () => {
     try {
-      const [ov, cat, menu, tbl, stf, resv, ord, reqs, inv] = await Promise.all([
-        api.get('/admin/reports/overview'),
-        api.get('/categories'),
-        api.get('/menu'),
-        api.get('/tables'),
-        api.get('/admin/staff'),
-        api.get('/reservations'),
-        api.get('/orders'),
-        api.get('/waiter-requests'),
-        api.get('/admin/inventory'),
-      ]);
+      const [ov, cat, menu, tbl, stf, resv, ord, reqs, inv, payRes, rcptRes] =
+        await Promise.all([
+          api.get('/admin/reports/overview'),
+          api.get('/categories'),
+          api.get('/menu'),
+          api.get('/tables'),
+          api.get('/admin/staff'),
+          api.get('/reservations'),
+          api.get('/orders'),
+          api.get('/waiter-requests'),
+          api.get('/admin/inventory'),
+          api.get('/payments'),
+          api.get('/receipts'),
+        ]);
 
       setOverview(ov.data?.data || null);
       const cats = cat.data?.data || [];
@@ -193,6 +207,8 @@ const AdminDashboard = () => {
       setOrders(ord.data?.data || []);
       setWaiterRequests(reqs.data?.data || []);
       setInventory(inv.data?.data || []);
+      setPayments(payRes.data?.data || []);
+      setReceipts(rcptRes.data?.data || []);
     } catch (err) {
       fail(err, 'Failed to load restaurant management data.');
     }
@@ -220,6 +236,18 @@ const AdminDashboard = () => {
       loadAllAdminData();
     };
 
+    const onPendingPayment = ({ order, payment }) => {
+      if (soundRef.current) playChime();
+      if (order?.orderNumber) {
+        setNotice(
+          `Payment Verification Needed · ${order.orderNumber} (Table ${String(
+            order.tableNumber
+          ).padStart(2, '0')}) · ${payment?.method || 'UPI'}`
+        );
+      }
+      loadAllAdminData();
+    };
+
     socket.on('new-order', onNewOrder);
     socket.on('order:created', refresh);
     socket.on('order-status-updated', refresh);
@@ -227,6 +255,8 @@ const AdminDashboard = () => {
     socket.on('table-status-updated', refresh);
     socket.on('table:updated', refresh);
     socket.on('bill:paid', refresh);
+    socket.on('payment:pending', onPendingPayment);
+    socket.on('payment:verified', refresh);
     socket.on('reservation:created', refresh);
     socket.on('waiter-request-created', onNewWaiterRequest);
     socket.on('waiter-request-accepted', refresh);
@@ -241,6 +271,8 @@ const AdminDashboard = () => {
       socket.off('table-status-updated', refresh);
       socket.off('table:updated', refresh);
       socket.off('bill:paid', refresh);
+      socket.off('payment:pending', onPendingPayment);
+      socket.off('payment:verified', refresh);
       socket.off('reservation:created', refresh);
       socket.off('waiter-request-created', onNewWaiterRequest);
       socket.off('waiter-request-accepted', refresh);
@@ -490,6 +522,16 @@ const AdminDashboard = () => {
     }
   };
 
+  const handleVerifyPaymentRecord = async (paymentId) => {
+    try {
+      const res = await api.post(`/payments/${paymentId}/verify`);
+      notify(res.data?.message || 'Payment verified and receipt generated.');
+      loadAllAdminData();
+    } catch (err) {
+      fail(err, 'Could not verify payment.');
+    }
+  };
+
   // -------- WAITER REQUEST HANDLERS --------
   const handleUpdateWaiterRequest = async (reqId, payload) => {
     try {
@@ -568,6 +610,32 @@ const AdminDashboard = () => {
       loadAllAdminData();
     } catch (err) {
       fail(err, 'Could not update stock.');
+    }
+  };
+
+  const openReceiptDetails = async (orderOrReceiptId) => {
+    try {
+      const res = await api.get(`/receipts/${orderOrReceiptId}`);
+      setSelectedReceiptModal(res.data?.data || null);
+    } catch (err) {
+      fail(err, 'No receipt found for this order yet.');
+    }
+  };
+
+  const handleDownloadAdminReceiptPdf = async (receiptNumber) => {
+    try {
+      const res = await api.get(`/receipts/${receiptNumber}/pdf`, { responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `dineflow-receipt-${receiptNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      fail(err, 'Failed to download receipt PDF.');
     }
   };
 
@@ -753,23 +821,27 @@ const AdminDashboard = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {[
                   {
-                    label: 'Total Revenue (Today)',
-                    value: `₹${metrics.totalRevenue || 0} (₹${metrics.todayRevenue || 0})`,
+                    label: 'Total Demo + Counter Revenue',
+                    value: `₹${metrics.totalRevenue || 0} (Today ₹${metrics.todayRevenue || 0})`,
+                    sub: `Simulated Demo UPI: ₹${metrics.simulatedDemoRevenue || 0} (${metrics.simulatedDemoCount || 0} txns) · Counter: ₹${metrics.counterRevenue || 0}`,
                     tone: 'text-burgundy-700',
                   },
                   {
-                    label: 'Orders (Total / Pending / Served)',
+                    label: 'Orders (Total / Pending / Completed)',
                     value: `${metrics.totalOrders || 0} / ${metrics.pendingOrders || 0} / ${metrics.completedOrders || 0}`,
+                    sub: 'Live orders synced from QR & Waiter POS',
                     tone: 'text-charcoal',
                   },
                   {
                     label: 'Tables (Total / Active / Free)',
                     value: `${metrics.totalTables || 0} / ${metrics.activeTables || 0} / ${metrics.availableTables || 0}`,
+                    sub: 'Unique QR tables monitored live',
                     tone: 'text-fresh',
                   },
                   {
                     label: 'Available Items / Active Calls',
                     value: `${metrics.availableMenuItems || 0} / ${metrics.activeWaiterRequests || 0}`,
+                    sub: 'Menu availability & table service queue',
                     tone: 'text-saffron-600',
                   },
                 ].map((kpi) => (
@@ -781,9 +853,30 @@ const AdminDashboard = () => {
                       {kpi.label}
                     </p>
                     <p className={`text-xl font-extrabold mt-2 ${kpi.tone}`}>{kpi.value}</p>
+                    <p className="text-[11px] text-charcoal/60 mt-1">{kpi.sub}</p>
                   </div>
                 ))}
               </div>
+
+              {(metrics.simulatedDemoRevenue > 0 || metrics.simulatedDemoCount > 0) && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      <strong>Simulated Revenue Notice:</strong> ₹{metrics.simulatedDemoRevenue || 0}{' '}
+                      ({metrics.simulatedDemoCount || 0} payment(s)) came from{' '}
+                      <strong>Dummy UPI / Demo Payment</strong> simulations (no real money transferred).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('payments')}
+                    className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold"
+                  >
+                    View Payment History
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-white rounded-2xl p-5 border border-burgundy-700/10 shadow-card-soft">
@@ -899,7 +992,7 @@ const AdminDashboard = () => {
                   >
                     {ORDER_STATUS_LIST.map((s) => (
                       <option key={s} value={s}>
-                        {s}
+                        {s === 'All' ? 'All Statuses' : getOrderStageLabel(s)}
                       </option>
                     ))}
                   </select>
@@ -936,7 +1029,10 @@ const AdminDashboard = () => {
                                   : 'bg-saffron-500/20 text-saffron-700'
                               }`}
                             >
-                              {ord.paymentMethod || 'Pay at Counter'} · {ord.paymentStatus || 'Pending'}
+                              {ord.paymentMethod === 'Dummy UPI'
+                                ? 'Dummy UPI (Simulated Demo)'
+                                : ord.paymentMethod || 'Pay at Counter'}{' '}
+                              · {ord.paymentStatus || 'Pending'}
                             </span>
                           </div>
                           <p className="text-xs text-charcoal/60 mt-1">
@@ -990,25 +1086,241 @@ const AdminDashboard = () => {
                                   : 'bg-cream-100 hover:bg-cream-200 text-charcoal/80'
                               }`}
                             >
-                              {st}
+                              {getOrderStageLabel(st)}
                             </button>
                           ))}
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          {ord.paymentStatus !== 'Paid' && (
+                          {ord.paymentStatus === 'Paid' ? (
+                            <button
+                              type="button"
+                              onClick={() => openReceiptDetails(ord._id)}
+                              className="px-3 py-1 rounded-lg bg-fresh/15 text-fresh text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <Receipt className="w-3 h-3" /> View Receipt
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => handleUpdateOrderPayment(ord._id, 'Paid')}
                               className="px-3 py-1 rounded-lg bg-burgundy-700 text-cream text-[11px] font-bold inline-flex items-center gap-1"
                             >
-                              <CheckCircle2 className="w-3 h-3" /> Mark Paid
+                              <CheckCircle2 className="w-3 h-3" />{' '}
+                              {ord.paymentStatus === 'CASH PENDING'
+                                ? 'Confirm Cash Collected'
+                                : ['UPI', 'UPI QR Code', 'UPI ID'].includes(ord.paymentMethod)
+                                ? 'Verify UPI Paid'
+                                : 'Mark Paid'}
                             </button>
                           )}
                         </div>
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2B: PAYMENTS & RECEIPTS HISTORY */}
+          {activeTab === 'payments' && (
+            <div className="space-y-5">
+              <div className="bg-charcoal text-cream rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-bold font-display text-xl text-gold-400">
+                    Payment History & Digital Receipts
+                  </h2>
+                  <p className="text-xs text-cream/75 mt-1">
+                    Simulated Demo UPI payments are explicitly tagged so they are never mistaken for real banking revenue.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {[
+                    { id: 'all', label: `All (${payments.length})` },
+                    {
+                      id: 'paid',
+                      label: `Paid (${payments.filter((p) => ['Paid', 'Completed'].includes(p.status)).length})`,
+                    },
+                    {
+                      id: 'simulated',
+                      label: `Simulated Demo (${payments.filter((p) => p.isSimulated || ['Dummy UPI', 'Demo Payment'].includes(p.method)).length})`,
+                    },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPaymentFilter(f.id)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold ${
+                        paymentFilter === f.id
+                          ? 'bg-saffron-500 text-charcoal'
+                          : 'bg-white/10 text-cream'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10">
+                  <p className="text-[11px] font-bold uppercase text-charcoal/55">
+                    Simulated Demo Revenue (Dummy UPI)
+                  </p>
+                  <p className="text-2xl font-extrabold text-amber-700 mt-1">
+                    ₹{metrics.simulatedDemoRevenue || 0}
+                  </p>
+                  <p className="text-[11px] text-charcoal/60 mt-0.5">
+                    {metrics.simulatedDemoCount || 0} simulated transaction(s) · No real money
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10">
+                  <p className="text-[11px] font-bold uppercase text-charcoal/55">
+                    Counter / Staff Recorded Revenue
+                  </p>
+                  <p className="text-2xl font-extrabold text-fresh mt-1">
+                    ₹{metrics.counterRevenue || 0}
+                  </p>
+                  <p className="text-[11px] text-charcoal/60 mt-0.5">Cash, Card & Counter entries</p>
+                </div>
+                <div className="bg-white rounded-2xl p-4 border border-burgundy-700/10">
+                  <p className="text-[11px] font-bold uppercase text-charcoal/55">
+                    Stored Digital Receipts
+                  </p>
+                  <p className="text-2xl font-extrabold text-burgundy-700 mt-1">
+                    {receipts.length}
+                  </p>
+                  <p className="text-[11px] text-charcoal/60 mt-0.5">PDF & Print ready in MongoDB</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-burgundy-700/10 shadow-card-soft overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-cream-100 text-charcoal/70 uppercase text-[11px]">
+                      <tr>
+                        <th className="text-left px-4 py-3">Transaction / Receipt</th>
+                        <th className="text-left px-4 py-3">Order & Table</th>
+                        <th className="text-left px-4 py-3">Method & Classification</th>
+                        <th className="text-left px-4 py-3">Status</th>
+                        <th className="text-right px-4 py-3">Amount</th>
+                        <th className="text-right px-4 py-3">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-cream-200">
+                      {payments
+                        .filter((p) => {
+                          if (paymentFilter === 'paid') {
+                            return ['Paid', 'Completed'].includes(p.status);
+                          }
+                          if (paymentFilter === 'simulated') {
+                            return p.isSimulated || ['Dummy UPI', 'Demo Payment'].includes(p.method);
+                          }
+                          return true;
+                        })
+                        .map((p) => {
+                          const isSim =
+                            p.isSimulated || ['Dummy UPI', 'Demo Payment'].includes(p.method);
+                          const orderNum = p.orderNumber || p.order?.orderNumber || '—';
+                          return (
+                            <tr key={p._id} className="hover:bg-cream-50">
+                              <td className="px-4 py-3">
+                                <p className="font-bold font-mono text-charcoal">
+                                  {p.transactionRef || '—'}
+                                </p>
+                                <p className="text-[11px] text-charcoal/55">
+                                  {p.receiptNumber ? `${p.receiptNumber} · ` : ''}
+                                  {new Date(p.createdAt).toLocaleString('en-IN')}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <p className="font-bold text-burgundy-700">{orderNum}</p>
+                                <p className="text-[11px] text-charcoal/65">
+                                  Table {String(p.tableNumber).padStart(2, '0')} ·{' '}
+                                  {p.bill?.billNumber || ''}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                                    isSim
+                                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                      : 'bg-cream-200 text-charcoal'
+                                  }`}
+                                >
+                                  {isSim
+                                    ? `DEMO / SIMULATED · ${p.method}`
+                                    : p.method}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                    p.status === 'Paid' || p.status === 'Completed'
+                                      ? 'bg-fresh/15 text-fresh'
+                                      : p.status === 'Cancelled' || p.status === 'Failed'
+                                      ? 'bg-burgundy-700/15 text-burgundy-700'
+                                      : 'bg-saffron-500/20 text-saffron-700'
+                                  }`}
+                                >
+                                  {p.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right font-extrabold text-sm text-charcoal">
+                                ₹{p.amount}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                {['Paid', 'Completed'].includes(p.status) &&
+                                (p.receiptNumber || p.order?._id || p.order) ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openReceiptDetails(
+                                          p.receiptNumber || p.order?._id || p.order
+                                        )
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-burgundy-700 text-cream font-bold inline-flex items-center gap-1"
+                                    >
+                                      <FileText className="w-3 h-3" /> Details
+                                    </button>
+                                    {p.receiptNumber && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDownloadAdminReceiptPdf(p.receiptNumber)
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-charcoal text-cream font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Download className="w-3 h-3" /> PDF
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : ['Pending', 'CASH PENDING'].includes(p.status) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyPaymentRecord(p._id)}
+                                    className="px-2.5 py-1 rounded-lg bg-fresh text-white font-bold inline-flex items-center gap-1"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    {p.status === 'CASH PENDING' ? 'Confirm Cash' : 'Verify Paid'}
+                                  </button>
+                                ) : (
+                                  <span className="text-charcoal/40">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+                {payments.length === 0 && (
+                  <p className="p-8 text-center text-xs text-charcoal/60">
+                    No payment records found yet.
+                  </p>
                 )}
               </div>
             </div>
@@ -1902,6 +2214,100 @@ const AdminDashboard = () => {
           )}
         </main>
       </div>
+
+      {/* Receipt & Payment Details Modal */}
+      {selectedReceiptModal && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-cream rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-burgundy-700/20">
+            <div className="bg-charcoal text-cream px-5 py-4 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-gold-300">
+                  {selectedReceiptModal.restaurantName || 'DineFlow Restaurant'}
+                </p>
+                <h3 className="font-display font-bold text-lg">
+                  Receipt {selectedReceiptModal.receiptNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedReceiptModal(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/15"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {selectedReceiptModal.isSimulated && (
+                <div className="p-3 rounded-xl bg-amber-100 border border-amber-400 text-amber-950 font-bold">
+                  DEMO PAYMENT – NO REAL MONEY TRANSFER (Simulated UPI: {selectedReceiptModal.upiId || 'dineflow@upi'})
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5 bg-white p-4 rounded-2xl border border-burgundy-700/10">
+                <div>
+                  <span className="text-charcoal/55 font-bold uppercase">Order ID</span>
+                  <p className="font-bold text-burgundy-700">{selectedReceiptModal.orderNumber}</p>
+                </div>
+                <div>
+                  <span className="text-charcoal/55 font-bold uppercase">Table</span>
+                  <p className="font-bold">Table {String(selectedReceiptModal.tableNumber).padStart(2, '0')}</p>
+                </div>
+                <div>
+                  <span className="text-charcoal/55 font-bold uppercase">Transaction Ref</span>
+                  <p className="font-mono font-bold">{selectedReceiptModal.transactionRef}</p>
+                </div>
+                <div>
+                  <span className="text-charcoal/55 font-bold uppercase">Status</span>
+                  <p className="font-bold text-fresh">{selectedReceiptModal.paymentStatus}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-burgundy-700/10 space-y-2">
+                {selectedReceiptModal.items.map((it, idx) => (
+                  <div key={idx} className="flex justify-between">
+                    <span>{it.quantity}× {it.name} (₹{it.price})</span>
+                    <span className="font-bold">₹{it.lineTotal}</span>
+                  </div>
+                ))}
+                <div className="border-t border-cream-200 pt-2 space-y-1 text-charcoal/75">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span>₹{selectedReceiptModal.subtotal}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>GST + Service Charge</span>
+                    <span>₹{(selectedReceiptModal.taxAmount || 0) + (selectedReceiptModal.serviceCharge || 0)}</span>
+                  </div>
+                  <div className="flex justify-between font-extrabold text-sm text-burgundy-700 pt-1 border-t border-cream-200">
+                    <span>Grand Total</span>
+                    <span>₹{selectedReceiptModal.grandTotal}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadAdminReceiptPdf(selectedReceiptModal.receiptNumber)
+                  }
+                  className="flex-1 py-2.5 rounded-xl bg-burgundy-700 text-cream font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" /> Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedReceiptModal(null)}
+                  className="px-4 py-2.5 rounded-xl bg-cream-200 text-charcoal font-bold"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

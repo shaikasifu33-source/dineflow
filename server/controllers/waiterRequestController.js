@@ -20,8 +20,8 @@ const nextRequestId = async () => {
 };
 
 /**
- * Customer submits a Call Waiter assistance request from their verified table QR session.
- * Prevents duplicate active requests for the same table session until completed/cancelled.
+ * Customer submits a service assistance request from their verified table QR session.
+ * Prevents duplicate identical active requests while allowing distinct assistance types.
  */
 export const createWaiterRequest = async (req, res, next) => {
   try {
@@ -30,6 +30,11 @@ export const createWaiterRequest = async (req, res, next) => {
     if (!uniqueTableId || /^\d+$/.test(String(uniqueTableId).trim())) {
       res.status(400);
       throw new Error('Valid table QR identifier is required.');
+    }
+
+    if (!requestType || !String(requestType).trim()) {
+      res.status(400);
+      throw new Error('Service request type is required.');
     }
 
     const table = await Table.findOne({ uniqueTableId: String(uniqueTableId).trim() });
@@ -45,19 +50,20 @@ export const createWaiterRequest = async (req, res, next) => {
       await table.save();
     }
 
-    // Prevent duplicate active requests while one is already being processed
-    const existingActive = await WaiterRequest.findOne({
+    // Prevent duplicate active request of the exact same type in the same session
+    const existingSameType = await WaiterRequest.findOne({
       table: table._id,
       customerSessionId: sessionId,
+      requestType: String(requestType).trim(),
       status: { $in: ACTIVE_STATUSES },
     }).populate('assignedStaff', 'name employeeId');
 
-    if (existingActive) {
+    if (existingSameType) {
       res.status(409);
       return res.json({
         success: false,
-        message: 'You already have an active waiter request in progress for this table.',
-        data: existingActive,
+        message: `Your "${requestType}" request is already active for this table.`,
+        data: existingSameType,
       });
     }
 
@@ -68,15 +74,15 @@ export const createWaiterRequest = async (req, res, next) => {
       tableNumber: table.tableNumber,
       uniqueTableId: table.uniqueTableId,
       customerSessionId: sessionId,
-      requestType,
-      message: message.trim(),
+      requestType: String(requestType).trim(),
+      message: String(message || '').trim(),
       status: 'Pending',
     });
 
     await Notification.create({
       recipientRole: 'waiter',
-      title: `Call Waiter · ${table.label}`,
-      message: `${requestType}${message.trim() ? ` — "${message.trim()}"` : ''}`,
+      title: `Service Request · ${table.label}`,
+      message: `${requestDoc.requestType}${requestDoc.message ? ` — "${requestDoc.message}"` : ''}`,
       type: 'waiter_request',
       tableNumber: table.tableNumber,
     });
@@ -99,7 +105,7 @@ export const createWaiterRequest = async (req, res, next) => {
 };
 
 /**
- * Retrieves the current active (or most recent) waiter request for a verified table session.
+ * Retrieves active and recent waiter requests for a verified table session.
  */
 export const getTableWaiterRequest = async (req, res, next) => {
   try {
@@ -110,24 +116,21 @@ export const getTableWaiterRequest = async (req, res, next) => {
       throw new Error('Table not found.');
     }
 
-    if (!table.activeSessionId) {
-      return res.json({ success: true, data: { activeRequest: null, recentRequests: [] } });
-    }
+    const filter = table.activeSessionId
+      ? { table: table._id, customerSessionId: table.activeSessionId }
+      : { table: table._id };
 
-    const requests = await WaiterRequest.find({
-      table: table._id,
-      customerSessionId: table.activeSessionId,
-    })
+    const requests = await WaiterRequest.find(filter)
       .populate('assignedStaff', 'name employeeId')
       .sort({ createdAt: -1 })
-      .limit(10);
+      .limit(15);
 
-    const activeRequest =
-      requests.find((r) => ACTIVE_STATUSES.includes(r.status)) || null;
+    const activeRequests = requests.filter((r) => ACTIVE_STATUSES.includes(r.status));
+    const activeRequest = activeRequests[0] || null;
 
     res.json({
       success: true,
-      data: { activeRequest, recentRequests: requests },
+      data: { activeRequest, activeRequests, recentRequests: requests },
     });
   } catch (error) {
     next(error);

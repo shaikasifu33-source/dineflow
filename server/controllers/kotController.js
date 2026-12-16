@@ -14,7 +14,13 @@ export const getKOTs = async (req, res, next) => {
   try {
     const { status } = req.query;
     const filter = status && status !== 'All' ? { status } : {};
-    const kots = await KOT.find(filter).sort({ createdAt: -1 }).limit(120);
+    const kots = await KOT.find(filter)
+      .populate(
+        'order',
+        'orderNumber status paymentStatus paymentMethod totalAmount orderDate orderTime specialInstructions createdAt kitchenConfirmed'
+      )
+      .sort({ createdAt: -1 })
+      .limit(120);
     res.json({ success: true, data: kots });
   } catch (error) {
     next(error);
@@ -56,7 +62,18 @@ export const updateKOTStatus = async (req, res, next) => {
     }
 
     const order = await Order.findById(kot.order);
-    if (order && order.status !== 'CANCELLED' && order.status !== derivedOrderStatus) {
+    const shouldPreserveOrderStage =
+      order &&
+      ((status === 'Pending' && order.status === 'ORDER ACCEPTED') ||
+        (status === 'Ready' && order.status === 'OUT FOR SERVING') ||
+        (status === 'Served' && order.status === 'COMPLETED'));
+
+    if (
+      order &&
+      order.status !== 'CANCELLED' &&
+      !shouldPreserveOrderStage &&
+      order.status !== derivedOrderStatus
+    ) {
       order.status = derivedOrderStatus;
       order.latestStatusAt = now;
       order.statusHistory.push({
