@@ -8,7 +8,7 @@ import Inventory from '../models/Inventory.js';
 import {
   createUniqueTableId,
   generateTableQR,
-  getPublicClientBaseUrl,
+  buildTableMenuUrl,
 } from './qrGenerator.js';
 
 dotenv.config();
@@ -610,13 +610,12 @@ export const seedDatabase = async () => {
   }
 
   // Backfill any other custom tables that lack uniqueTableId, and sync QR target URLs
-  // to PUBLIC_CLIENT_URL / CLIENT_URL while preserving each table's existing uniqueTableId
-  const publicBaseUrl = getPublicClientBaseUrl();
+  // to the active frontend base URL while preserving each table's existing uniqueTableId
   const allTables = await Table.find();
   for (const tbl of allTables) {
     const needsUniqueId = !tbl.uniqueTableId;
     const uniqueTableId = tbl.uniqueTableId || createUniqueTableId(tbl.tableNumber);
-    const expectedUrl = `${publicBaseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
+    const expectedUrl = buildTableMenuUrl(uniqueTableId);
     if (needsUniqueId || tbl.qrTargetUrl !== expectedUrl || !tbl.qrCodeDataUrl) {
       const qr = await generateTableQR(uniqueTableId, tbl.qrVersion || 1);
       tbl.uniqueTableId = qr.uniqueTableId;

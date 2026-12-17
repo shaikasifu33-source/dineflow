@@ -18,15 +18,42 @@ export const createTableSessionId = () => {
   return `sess-${crypto.randomBytes(8).toString('hex')}`;
 };
 
+const PRODUCTION_FRONTEND_URL = 'https://dineflow-frontend-gamma.vercel.app';
+const LOCAL_FRONTEND_URL = 'http://localhost:5173';
+
+const isLocalhostUrl = (url) => {
+  try {
+    const { hostname } = new URL(url);
+    return ['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'].includes(
+      hostname.toLowerCase()
+    );
+  } catch {
+    return /(^|\/\/)(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(String(url || ''));
+  }
+};
+
 export const getPublicClientBaseUrl = () => {
-  const rawBase =
-    process.env.PUBLIC_CLIENT_URL ||
-    process.env.FRONTEND_URL ||
-    (process.env.CLIENT_URL ? String(process.env.CLIENT_URL).split(',')[0] : '') ||
-    (process.env.NODE_ENV === 'production'
-      ? 'https://dineflow-frontend-gamma.vercel.app'
-      : 'http://localhost:5173');
-  return String(rawBase).trim().replace(/\/+$/, '');
+  const isProduction =
+    process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
+
+  const candidates = [
+    process.env.PUBLIC_CLIENT_URL,
+    process.env.FRONTEND_URL,
+    ...(process.env.CLIENT_URL ? String(process.env.CLIENT_URL).split(',') : []),
+  ]
+    .map((val) => String(val || '').trim().replace(/\/+$/, ''))
+    .filter((val) => /^https?:\/\//i.test(val));
+
+  if (isProduction) {
+    const prodCandidate = candidates.find((url) => !isLocalhostUrl(url));
+    return prodCandidate || PRODUCTION_FRONTEND_URL;
+  }
+
+  return candidates[0] || LOCAL_FRONTEND_URL;
+};
+
+export const buildTableMenuUrl = (uniqueTableId, baseUrl = getPublicClientBaseUrl()) => {
+  return `${baseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
 };
 
 /**
@@ -36,7 +63,7 @@ export const getPublicClientBaseUrl = () => {
 export const generateTableQR = async (uniqueTableId, version = 1) => {
   const baseUrl = getPublicClientBaseUrl();
 
-  const qrTargetUrl = `${baseUrl}/menu?table=${encodeURIComponent(uniqueTableId)}`;
+  const qrTargetUrl = buildTableMenuUrl(uniqueTableId, baseUrl);
 
   const qrCodeDataUrl = await QRCode.toDataURL(qrTargetUrl, {
     width: 480,
@@ -55,4 +82,22 @@ export const generateTableQR = async (uniqueTableId, version = 1) => {
     qrVersion: version,
     qrGeneratedAt: new Date(),
   };
+};
+
+/**
+ * Ensures an existing table document's stored QR target URL and PNG data URL
+ * match the active environment base URL while preserving its uniqueTableId.
+ */
+export const syncTableQrIfNeeded = async (table) => {
+  if (!table?.uniqueTableId) return false;
+  const expectedUrl = buildTableMenuUrl(table.uniqueTableId);
+  if (table.qrTargetUrl === expectedUrl && table.qrCodeDataUrl) {
+    return false;
+  }
+  const qr = await generateTableQR(table.uniqueTableId, table.qrVersion || 1);
+  table.qrTargetUrl = qr.qrTargetUrl;
+  table.qrCodeDataUrl = qr.qrCodeDataUrl;
+  table.qrGeneratedAt = qr.qrGeneratedAt;
+  await table.save();
+  return true;
 };

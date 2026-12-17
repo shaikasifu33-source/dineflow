@@ -4,6 +4,7 @@ import {
   createTableSessionId,
   createUniqueTableId,
   generateTableQR,
+  syncTableQrIfNeeded,
 } from '../utils/qrGenerator.js';
 import { emitToRoles, emitToTable } from '../sockets/socketHandler.js';
 
@@ -58,6 +59,7 @@ export const getTables = async (req, res, next) => {
     const tables = await Table.find()
       .populate('currentOrder', 'orderNumber status subtotal totalAmount items paymentStatus')
       .sort({ tableNumber: 1 });
+    await Promise.all(tables.map((tbl) => syncTableQrIfNeeded(tbl)));
     res.json({ success: true, data: tables });
   } catch (error) {
     next(error);
@@ -240,6 +242,7 @@ export const downloadAllQRCodesPdf = async (req, res, next) => {
       res.status(404);
       throw new Error('No tables found to export.');
     }
+    await Promise.all(tables.map((tbl) => syncTableQrIfNeeded(tbl)));
 
     const doc = new PDFDocument({ size: 'A4', margin: 36 });
     res.setHeader('Content-Type', 'application/pdf');

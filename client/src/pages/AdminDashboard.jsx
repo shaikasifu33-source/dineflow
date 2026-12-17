@@ -47,6 +47,7 @@ import socket, { connectStaffSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
 import { resolveFoodImage } from '../utils/imageUrl';
 import { getOrderStageLabel } from '../utils/orderStages';
+import { getTableMenuUrl } from '../utils/env';
 
 const NAV_TABS = [
   { id: 'overview', label: 'Overview & Sales', icon: LayoutDashboard },
@@ -1664,7 +1665,7 @@ const AdminDashboard = () => {
 
                       <div className="w-full grid grid-cols-2 gap-2 pt-1">
                         <a
-                          href={`/menu?table=${encodeURIComponent(tbl.uniqueTableId)}`}
+                          href={getTableMenuUrl(tbl.uniqueTableId)}
                           target="_blank"
                           rel="noreferrer"
                           className="col-span-2 py-2 px-2.5 rounded-xl bg-fresh/15 text-fresh hover:bg-fresh hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
